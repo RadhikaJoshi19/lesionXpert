@@ -134,11 +134,16 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
             
             {/* Visual Record */}
             <div className="md:col-span-5 flex flex-col gap-2">
-              <div className="text-xs font-semibold text-slate-700 uppercase tracking-wider">Intraoral Image Capture</div>
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                <span>Intraoral Image Capture</span>
+                {reportCase.images && reportCase.images.length > 1 && (
+                  <span className="text-[10px] text-teal-700 font-mono">({reportCase.images.length} Captures)</span>
+                )}
+              </div>
               <div className="relative rounded-xl overflow-hidden border border-slate-300 aspect-[4/3] bg-slate-950">
                 <img
                   src={reportCase.imageUrl}
-                  alt="Lesion"
+                  alt="Primary Lesion"
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
                 />
@@ -146,6 +151,27 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
                   Site: {reportCase.clinicalSite}
                 </div>
               </div>
+
+              {/* Multi-image thumbnail strip in report */}
+              {reportCase.images && reportCase.images.length > 1 && (
+                <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  {reportCase.images.map((img, i) => (
+                    <div key={img.id || i} className="relative rounded-lg overflow-hidden border border-slate-300 aspect-square">
+                      <img src={img.imageUrl} alt={img.filename} className="w-full h-full object-cover" />
+                      {img.isPrimary && (
+                        <span className="absolute top-0.5 left-0.5 bg-amber-500 text-white text-[8px] px-1 rounded font-bold">
+                          Primary
+                        </span>
+                      )}
+                      {img.annotations && img.annotations.length > 0 && (
+                        <span className="absolute bottom-0.5 right-0.5 bg-slate-900/80 text-cyan-300 text-[8px] px-1 rounded font-mono">
+                          {img.annotations.length}m
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Finding and Probability Table */}

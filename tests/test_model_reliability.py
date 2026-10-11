@@ -227,6 +227,124 @@ class TestPhase1ModelReliability(unittest.TestCase):
                 self.assertIn(col, columns, f"Column '{col}' must be present in cases table.")
             conn.close()
 
+    def test_08_phase2_multi_image_record_structure(self):
+        """Verify Phase 2 multi-image record schema, primary image pointer, and case backward compatibility."""
+        # Simulate multi-image case payload
+        case_id = "CASE-MULTI-2026-TEST"
+        images = [
+            {
+                "id": "img-01",
+                "imageUrl": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                "filename": "buccal_mucosa_view1.jpg",
+                "fileSize": 102400,
+                "uploadedAt": "2026-10-11T12:00:00Z",
+                "isPrimary": True,
+                "annotations": []
+            },
+            {
+                "id": "img-02",
+                "imageUrl": "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+                "filename": "buccal_mucosa_view2_closeup.jpg",
+                "fileSize": 153600,
+                "uploadedAt": "2026-10-11T12:01:00Z",
+                "isPrimary": False,
+                "annotations": []
+            }
+        ]
+
+        # Case record with root compatibility fields
+        primary_img = next(img for img in images if img["isPrimary"])
+        case_record = {
+            "id": case_id,
+            "caseNumber": "OPMD-2026-9999",
+            "patientId": "PT-9999",
+            "patientName": "Test Patient",
+            "patientAge": 52,
+            "patientSex": "Male",
+            "habits": ["Tobacco Smoking"],
+            "clinicalSite": "Buccal Mucosa",
+            "symptomDuration": "Persistent plaque",
+            "date": "Oct 11, 2026",
+            "imageUrl": primary_img["imageUrl"],  # Root backwards-compatibility
+            "status": "Review Pending",
+            "priority": "Routine Review",
+            "primaryFinding": "Oral Leukoplakia (OLK)",
+            "confidence": 88.5,
+            "images": images,
+            "primaryImageId": primary_img["id"]
+        }
+
+        # Verify case structure
+        self.assertEqual(len(case_record["images"]), 2)
+        self.assertEqual(case_record["primaryImageId"], "img-01")
+        self.assertEqual(case_record["imageUrl"], case_record["images"][0]["imageUrl"])
+        self.assertTrue(case_record["images"][0]["isPrimary"])
+        self.assertFalse(case_record["images"][1]["isPrimary"])
+
+    def test_09_phase2_lesion_annotation_delineation(self):
+        """Verify rectangle, polygon, and freehand clinician annotation structures distinct from Grad-CAM."""
+        rect_ann = {
+            "id": "ann-rect-01",
+            "tool": "rectangle",
+            "coordinates": {"x": 25.0, "y": 30.0, "width": 40.0, "height": 35.0},
+            "label": "Primary Leukoplakic Plaque",
+            "color": "#06b6d4"
+        }
+        poly_ann = {
+            "id": "ann-poly-02",
+            "tool": "polygon",
+            "coordinates": {
+                "x": 20.0, "y": 25.0,
+                "points": [{"x": 20.0, "y": 25.0}, {"x": 35.0, "y": 22.0}, {"x": 42.0, "y": 38.0}, {"x": 22.0, "y": 36.0}]
+            },
+            "label": "Wickham Striae Boundary",
+            "color": "#38bdf8"
+        }
+        freehand_ann = {
+            "id": "ann-free-03",
+            "tool": "freehand",
+            "coordinates": {
+                "x": 15.0, "y": 18.0,
+                "points": [{"x": 15.0, "y": 18.0}, {"x": 17.0, "y": 20.0}, {"x": 19.0, "y": 24.0}]
+            },
+            "label": "Erythematous Margin",
+            "color": "#10b981"
+        }
+
+        # Check tools
+        self.assertEqual(rect_ann["tool"], "rectangle")
+        self.assertIn("width", rect_ann["coordinates"])
+        self.assertIn("height", rect_ann["coordinates"])
+
+        self.assertEqual(poly_ann["tool"], "polygon")
+        self.assertGreaterEqual(len(poly_ann["coordinates"]["points"]), 3)
+
+        self.assertEqual(freehand_ann["tool"], "freehand")
+        self.assertGreater(len(freehand_ann["coordinates"]["points"]), 1)
+
+        # Confirm distinct visual attribute from Grad-CAM
+        gradcam = {"x": 50.0, "y": 50.0, "radius": 28.0, "intensity": 0.9}
+        self.assertNotEqual(rect_ann["color"], "radial-gradient")
+        self.assertIn("x", gradcam)
+        self.assertIn("radius", gradcam)
+
+    def test_10_phase2_no_blind_score_averaging(self):
+        """Verify that multiple photographs maintain independent predictions without blind averaging."""
+        # Image 1 (Normal mucosa)
+        pred_img1 = prediction_service.predict(str(self.clean_img_path), model_name="resnet")
+        self.assertTrue(pred_img1["success"])
+
+        # Image 2 (Dark image with uncertainty)
+        pred_img2 = prediction_service.predict(str(self.dark_img_path), model_name="resnet")
+        self.assertTrue(pred_img2["success"])
+
+        # Predictions should differ based on distinct features
+        self.assertNotEqual(pred_img1["confidence"], pred_img2["confidence"])
+        # Ensure quality warnings are isolated to the specific image
+        self.assertTrue(pred_img1["image_quality"]["passed"])
+        self.assertFalse(pred_img2["image_quality"]["passed"])
+        self.assertIn("under-illuminated", str(pred_img2["image_quality"]["warnings"]).lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -156,6 +156,82 @@ export interface AnalysisCase {
     disclaimer?: string;
   };
   scoreDisclaimer?: string;
+  images?: CaseImageRecord[];
+  primaryImageId?: string;
+  caseSummaryNotes?: string;
+}
+
+export type AnnotationTool = 'rectangle' | 'polygon' | 'freehand';
+
+export interface AnnotationPoint {
+  x: number; // percentage (0 to 100)
+  y: number; // percentage (0 to 100)
+}
+
+export interface LesionAnnotation {
+  id: string;
+  tool: AnnotationTool;
+  coordinates: {
+    x: number; // %
+    y: number; // %
+    width?: number; // % (for rectangle)
+    height?: number; // % (for rectangle)
+    points?: AnnotationPoint[]; // % (for polygon and freehand)
+  };
+  label?: string;
+  notes?: string;
+  color?: string;
+  createdAt?: string;
+}
+
+export interface CaseImageRecord {
+  id: string;
+  imageUrl: string;
+  filename: string;
+  fileSize?: number;
+  uploadedAt: string;
+  isPrimary: boolean;
+  prediction?: {
+    primaryFinding: OpmdCondition;
+    confidence: number;
+    probabilityDistribution: {
+      condition: string;
+      code: string;
+      percentage: number;
+      risk: 'high' | 'moderate' | 'low';
+    }[];
+    gradCamRegion: {
+      x: number;
+      y: number;
+      radius: number;
+      intensity: number;
+    };
+    recommendedAction?: AnalysisCase['recommendedAction'];
+    clinicalExplanation?: string;
+    isIndeterminate?: boolean;
+    topCandidateFinding?: string;
+    uncertaintyReasons?: string[];
+    top3Candidates?: {
+      rank: number;
+      condition: string;
+      code: string;
+      relativeScore: number;
+      risk: 'high' | 'moderate' | 'low';
+    }[];
+    imageQuality?: {
+      passed: boolean;
+      status: 'Good' | 'Acceptable' | 'Insufficient';
+      warnings: string[];
+      metrics: Record<string, any>;
+      disclaimer?: string;
+    };
+    scoreDisclaimer?: string;
+  };
+  annotations: LesionAnnotation[];
+  opticalInspection?: {
+    zoom: number;
+    rotation: number;
+  };
 }
 
 export interface StudyModule {

@@ -106,6 +106,61 @@ export async function performOralLesionInference(
   }
 }
 
+export interface MultiImageAnalysisParams {
+  images: { id: string; imageUrl: string; filename: string }[];
+  clinicalSite: AnalysisCase['clinicalSite'];
+  habits: string[];
+  symptomDuration?: string;
+  patientAge?: number;
+  patientSex?: 'Male' | 'Female' | 'Other';
+  activeModel?: TrainedModel;
+  onProgress?: (completed: number, total: number, currentFilename: string) => void;
+}
+
+export interface MultiImageAnalysisResult {
+  imageId: string;
+  prediction: InferredPrediction;
+}
+
+/**
+ * Analyzes multiple patient oral photographs separately using the ResNet-50 inference engine.
+ * Avoids concurrent CPU contention by processing sequentially and streams individual progress.
+ */
+export async function analyzeMultipleOralLesions(
+  params: MultiImageAnalysisParams
+): Promise<MultiImageAnalysisResult[]> {
+  const { images, clinicalSite, habits, symptomDuration, patientAge, patientSex, activeModel, onProgress } = params;
+  const results: MultiImageAnalysisResult[] = [];
+
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    if (onProgress) {
+      onProgress(i, images.length, img.filename);
+    }
+
+    const prediction = await performOralLesionInference({
+      imageUrl: img.imageUrl,
+      clinicalSite,
+      habits,
+      symptomDuration,
+      patientAge,
+      patientSex,
+      activeModel
+    });
+
+    results.push({
+      imageId: img.id,
+      prediction
+    });
+  }
+
+  if (onProgress) {
+    onProgress(images.length, images.length, 'All images analyzed');
+  }
+
+  return results;
+}
+
 function mapModelClassToOpmdCondition(rawClass: string): OpmdCondition {
   const lower = (rawClass || '').toLowerCase();
   if (lower.includes('indeterminate') || lower.includes('equivocal')) {
