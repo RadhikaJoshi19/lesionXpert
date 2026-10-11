@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""
+LesionXpert AI - Phase 1 Model Reliability Test Suite
+Covers:
+1. Preprocessing Consistency (BGR order, ImageNet zero-centering, shape)
+2. Class-Index Alignment (5-class canonical matching, suppression of 7-class fallback)
+3. Image Quality Checks (Resolution, Blur, Darkness, Glare heuristics)
+4. Uncertainty Handling (Entropy, Margins, Top-3 Relative Scores, Indeterminate status)
+5. Backward-Compatible API & Response Schema
+6. Prediction Error & Boundary Safety
+7. Legacy Case Record Compatibility (Database schema check)
+"""
+
+import os
+import sys
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+import numpy as np
+from PIL import Image
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from app.services.prediction_service import (
+    prediction_service,
+    assess_image_quality,
+    CANONICAL_5_CLASSES,
+    DEFAULT_QUALITY_THRESHOLDS,
+    UNCERTAINTY_CONFIG,
+    to_pil_image
+)
+from ml.preprocessing import load_and_preprocess_image
+
+
+class TestPhase1ModelReliability(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        # Create test images in memory / scratch
+        cls.test_dir = ROOT_DIR / "tests" / "test_fixtures"
+        cls.test_dir.mkdir(parents=True, exist_ok=True)
+
+        # 1. Clean synthetic intraoral-like image (224x224 RGB)
+        clean_arr = np.full((224, 224, 3), [180, 80, 80], dtype=np.uint8)
+        # Add some texture so laplacian variance is not zero
+        for i in range(0, 224, 8):
+            clean_arr[i:i+4, :, 0] = 220
+        cls.clean_img_path = cls.test_dir / "clean_sample.jpg"
+        Image.fromarray(clean_arr).save(cls.clean_img_path)
+
+        # 2. Low-resolution image (< 150px)
+        lowres_arr = np.full((80, 80, 3), [160, 90, 90], dtype=np.uint8)
+        cls.lowres_img_path = cls.test_dir / "lowres_sample.jpg"
+        Image.fromarray(lowres_arr).save(cls.lowres_img_path)
+
+        # 3. Severely blurry image
+        blur_arr = np.full((224, 224, 3), 128, dtype=np.uint8)
+        cls.blur_img_path = cls.test_dir / "blurry_sample.jpg"
+        Image.fromarray(blur_arr).save(cls.blur_img_path)
+
+        # 4. Under-illuminated / dark image
+        dark_arr = np.full((224, 224, 3), 15, dtype=np.uint8)
+        cls.dark_img_path = cls.test_dir / "dark_sample.jpg"
+        Image.fromarray(dark_arr).save(cls.dark_img_path)
+
+        # 5. Overexposed / Specular flash glare image
+        glare_arr = np.full((224, 224, 3), 254, dtype=np.uint8)
+        cls.glare_img_path = cls.test_dir / "glare_sample.jpg"
+        Image.fromarray(glare_arr).save(cls.glare_img_path)
+
+    def test_01_preprocessing_consistency(self):
+        """Verify image sizing, BGR channel ordering, and ImageNet mean centering."""
+        # 1. Pure red pixel: RGB = [255, 0, 0]
+        pure_red = np.array([[[255.0, 0.0, 0.0]]], dtype=np.float32)
+        import tensorflow as tf
+        preprocessed = tf.keras.applications.resnet50.preprocess_input(pure_red.copy())
+
+        # Expected Caffe BGR zero-centering:
+        # Blue: 0 - 103.939 = -103.939
+        # Green: 0 - 116.779 = -116.779
+        # Red: 255 - 123.68 = 131.32
+        self.assertAlmostEqual(float(preprocessed[0, 0, 0]), -103.939, places=2)
+        self.assertAlmostEqual(float(preprocessed[0, 0, 1]), -116.779, places=2)
+        self.assertAlmostEqual(float(preprocessed[0, 0, 2]), 131.32, places=2)
+
+        # 2. Pipeline preprocessing output shape
+        processed_img = load_and_preprocess_image(str(self.clean_img_path), model_type="resnet")
+        self.assertEqual(processed_img.shape, (224, 224, 3))
+        self.assertEqual(processed_img.dtype, np.float32)
+
+    def test_02_class_index_alignment(self):
+        """Verify 5-class canonical mapping and strict absence of 7-class fallback."""
+        model = prediction_service._get_or_load_model("resnet")
+        self.assertIsNotNone(model, "ResNet50 model should load successfully.")
+
+        # Check output node count
+        output_dim = model.output_shape[-1]
+        self.assertEqual(output_dim, 5, f"Model must have 5 output classes, found {output_dim}")
+
+        # Check mapped class names in prediction service
+        mapped_classes = prediction_service._class_maps.get("resnet", [])
+        self.assertEqual(len(mapped_classes), 5, "Class mapping must have exactly 5 elements.")
+        self.assertEqual(mapped_classes, CANONICAL_5_CLASSES)
+
+        # Verify exact class names
+        self.assertEqual(mapped_classes[0], "Normal Oral Tissue")
+        self.assertEqual(mapped_classes[1], "Oral Carcinoma (OCA)")
+        self.assertEqual(mapped_classes[2], "Oral Leukoplakia")
+        self.assertEqual(mapped_classes[3], "Oral Lichen Planus (OLP)")
+        self.assertEqual(mapped_classes[4], "Oral Submucous Fibrosis (OSMF)")
+
+    def test_03_image_quality_checks(self):
+        """Verify heuristics for resolution, blur, darkness, and flash glare."""
+        # Clean image should pass
+        with Image.open(self.clean_img_path) as img:
+            res_clean = assess_image_quality(img)
+            self.assertTrue(res_clean["passed"])
+            self.assertIn(res_clean["status"], ["Good", "Acceptable"])
+
+        # Low-resolution image should fail
+        with Image.open(self.lowres_img_path) as img:
+            res_lowres = assess_image_quality(img)
+            self.assertFalse(res_lowres["passed"])
+            self.assertEqual(res_lowres["status"], "Insufficient")
+            self.assertTrue(any("resolution" in w.lower() for w in res_lowres["warnings"]))
+
+        # Blurry image should trigger blur warning
+        with Image.open(self.blur_img_path) as img:
+            res_blur = assess_image_quality(img)
+            self.assertFalse(res_blur["passed"])
+            self.assertTrue(any("blurry" in w.lower() for w in res_blur["warnings"]))
+
+        # Dark image should trigger under-illumination warning
+        with Image.open(self.dark_img_path) as img:
+            res_dark = assess_image_quality(img)
+            self.assertFalse(res_dark["passed"])
+            self.assertTrue(any("under-illuminated" in w.lower() for w in res_dark["warnings"]))
+
+        # Glare image should trigger over-exposure warning
+        with Image.open(self.glare_img_path) as img:
+            res_glare = assess_image_quality(img)
+            self.assertTrue(any("glare" in w.lower() or "over-exposure" in w.lower() for w in res_glare["warnings"]))
+
+    def test_04_uncertainty_handling_and_top3_candidates(self):
+        """Verify that uncertain predictions are classified as Indeterminate and output top-3 relative scores."""
+        # Use an image from mouth_data/mouth_data/Normal/1-1.jpg which has an equivocal margin (<15%)
+        sample_path = ROOT_DIR / "mouth_data" / "mouth_data" / "Normal" / "1-1.jpg"
+        if sample_path.exists():
+            res = prediction_service.predict(str(sample_path), model_name="resnet")
+            self.assertTrue(res["success"])
+            self.assertIn("is_indeterminate", res)
+            self.assertIn("top3_candidates", res)
+            self.assertEqual(len(res["top3_candidates"]), 3)
+
+            # Check ranking
+            top3 = res["top3_candidates"]
+            self.assertEqual(top3[0]["rank"], 1)
+            self.assertEqual(top3[1]["rank"], 2)
+            self.assertEqual(top3[2]["rank"], 3)
+            self.assertGreaterEqual(top3[0]["relative_score"], top3[1]["relative_score"])
+            self.assertGreaterEqual(top3[1]["relative_score"], top3[2]["relative_score"])
+
+            # If indeterminate, predicted_class must be Indeterminate / Equivocal
+            if res["is_indeterminate"]:
+                self.assertEqual(res["predicted_class"], "Indeterminate / Equivocal")
+                self.assertIn("top_candidate_finding", res)
+                self.assertGreater(len(res["uncertainty_reasons"]), 0)
+
+    def test_05_backward_compatible_response_schema(self):
+        """Verify that all existing response keys expected by the frontend and reports are preserved."""
+        res = prediction_service.predict(str(self.clean_img_path), model_name="resnet")
+        self.assertTrue(res["success"])
+
+        # Critical legacy keys
+        legacy_keys = [
+            "case_id", "timestamp", "model_name", "model_version",
+            "predicted_class", "confidence", "probabilities",
+            "gradcam_region", "recommended_action", "gradcam_status"
+        ]
+        for k in legacy_keys:
+            self.assertIn(k, res, f"Legacy response key '{k}' must be preserved.")
+
+        # New reliability audit keys
+        new_keys = [
+            "is_indeterminate", "uncertainty_reasons", "top3_candidates",
+            "image_quality", "entropy", "confidence_margin", "score_disclaimer"
+        ]
+        for k in new_keys:
+            self.assertIn(k, res, f"New reliability key '{k}' must be present.")
+
+        # Probabilities structure
+        self.assertEqual(len(res["probabilities"]), 5)
+        for p in res["probabilities"]:
+            self.assertIn("condition", p)
+            self.assertIn("code", p)
+            self.assertIn("percentage", p)
+            self.assertIn("risk", p)
+
+    def test_06_prediction_error_handling(self):
+        """Verify graceful error reporting when image input is missing or corrupted."""
+        # Non-existent file
+        res_missing = prediction_service.predict("non_existent_image_12345.jpg", model_name="resnet")
+        self.assertFalse(res_missing["success"])
+        self.assertIn("error", res_missing)
+
+        # Corrupted bytes
+        res_corrupt = prediction_service.predict(b"not_an_image_binary_data", model_name="resnet")
+        self.assertFalse(res_corrupt["success"])
+        self.assertIn("error", res_corrupt)
+
+    def test_07_legacy_database_case_compatibility(self):
+        """Verify backward compatibility with existing SQLite case history records."""
+        db_path = ROOT_DIR / "database" / "opmd_cases.db"
+        if db_path.exists():
+            conn = sqlite3.connect(str(db_path))
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='cases'")
+            table_exists = cursor.fetchone() is not None
+            self.assertTrue(table_exists, "'cases' table must exist in database.")
+
+            cursor.execute("PRAGMA table_info(cases)")
+            columns = [row[1] for row in cursor.fetchall()]
+            required_cols = ["case_id", "predicted_class", "confidence", "probabilities_json"]
+            for col in required_cols:
+                self.assertIn(col, columns, f"Column '{col}' must be present in cases table.")
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

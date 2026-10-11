@@ -27,7 +27,8 @@ export type OpmdCondition =
   | 'Oral Submucous Fibrosis (OSF)'
   | 'Oral Erythroplakia'
   | 'Oral Squamous Cell Carcinoma (OSCC / OCA)'
-  | 'Benign / Normal Mucosa';
+  | 'Benign / Normal Mucosa'
+  | 'Indeterminate / Equivocal';
 
 export type PriorityLevel = 'High Priority' | 'Routine Review' | 'Low Confidence' | 'Completed';
 
@@ -135,8 +136,26 @@ export interface AnalysisCase {
   clinicalNotes?: string;
   reviewedBy?: string;
   reviewedAt?: string;
-  recommendedAction?: 'Biopsy Recommended' | 'Surgical Referral' | '2-Week Followup' | 'Routine Monitoring' | 'Educational Case';
+  recommendedAction?: 'Biopsy Recommended' | 'Surgical Referral' | '2-Week Followup' | 'Routine Monitoring' | 'Educational Case' | 'Specialist Biopsy & Clinical Correlation' | 'Urgent Biopsy & Oncologic Referral' | 'Specialist Biopsy Recommended';
   reportType: 'Clinical Diagnostic' | 'Educational Case';
+  isIndeterminate?: boolean;
+  topCandidateFinding?: string;
+  uncertaintyReasons?: string[];
+  top3Candidates?: {
+    rank: number;
+    condition: string;
+    code: string;
+    relativeScore: number;
+    risk: 'high' | 'moderate' | 'low';
+  }[];
+  imageQuality?: {
+    passed: boolean;
+    status: 'Good' | 'Acceptable' | 'Insufficient';
+    warnings: string[];
+    metrics: Record<string, any>;
+    disclaimer?: string;
+  };
+  scoreDisclaimer?: string;
 }
 
 export interface StudyModule {

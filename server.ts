@@ -531,7 +531,7 @@ async function startServer() {
         architecture: 'MobileNetV2',
         version: 'mobilenetv2_v1',
         inputSize: '224x224x3',
-        numClasses: 7,
+        numClasses: 5,
         isActive: activeTrainedModel === 'mobilenet',
         isAvailable: fs.existsSync(path.join(process.cwd(), 'models/mobilenet/mobilenet_v1.keras')),
         weightsPath: 'models/mobilenet/mobilenet_v1.keras',
@@ -544,7 +544,7 @@ async function startServer() {
         architecture: 'ResNet50',
         version: 'resnet50_v1',
         inputSize: '224x224x3',
-        numClasses: 7,
+        numClasses: 5,
         isActive: activeTrainedModel === 'resnet',
         isAvailable: fs.existsSync(path.join(process.cwd(), 'models/resnet/resnet_v1.keras')),
         weightsPath: 'models/resnet/resnet_v1.keras',
@@ -713,7 +713,15 @@ async function startServer() {
         // Clean up temp file
         try { fs.unlinkSync(tempImgPath); } catch (_) {}
 
-        const parsedResult = JSON.parse(stdout.trim());
+        const rawOutput = (stdout || '').trim();
+        const jsonStart = rawOutput.indexOf('{');
+        const jsonEnd = rawOutput.lastIndexOf('}');
+
+        if (jsonStart === -1 || jsonEnd === -1) {
+          throw new Error(`Invalid JSON output from Python predictor: ${rawOutput || stderr}`);
+        }
+
+        const parsedResult = JSON.parse(rawOutput.substring(jsonStart, jsonEnd + 1));
         return res.json(parsedResult);
       } catch (pyErr: any) {
         try { fs.unlinkSync(tempImgPath); } catch (_) {}

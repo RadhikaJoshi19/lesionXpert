@@ -12,19 +12,21 @@ Taxonomy includes Normal Oral Mucosa + 6 Core OPMD Lesion Classes (aligned with 
 
 from pathlib import Path
 
-# Primary Diagnostic Classes (Normal + 6 OPMD Lesions)
-CLASS_NAMES = ["Normal", "OLK", "OSF", "OLP", "ERY", "AC", "CHC"]
+# Primary 5-Class Diagnostic Standard (Aligned with ResNet50 & MobileNet trained models)
+CLASS_NAMES = ["Normal", "OCA", "OLK", "OLP", "OSF"]
+
+# Legacy Reference Classes
+ALL_RESEARCH_CLASSES = ["Normal", "OCA", "OLK", "OSF", "OLP", "ERY", "AC", "CHC"]
 
 CLASS_DISPLAY_NAMES = {
     "Normal": "Normal Oral Mucosa (Healthy / Non-Pathological)",
+    "OCA": "Oral Squamous Cell Carcinoma (Malignant / Suspicious)",
     "OLK": "Oral Leukoplakia (Keratotic White Plaque)",
     "OSF": "Oral Submucous Fibrosis (Fibrotic Mucosal Blanching)",
     "OLP": "Oral Lichen Planus (Reticular / Atrophic Striae)",
     "ERY": "Erythroplakia (High-Risk Erythematous Plaque)",
     "AC": "Actinic Cheilitis (Solar / Actinic Lip Dysplasia)",
-    "CHC": "Chronic Hyperplastic Candidiasis (Candidal Leukoplakia)",
-    # Backward compatibility
-    "OCA": "Oral Squamous Cell Carcinoma (Malignant / Suspicious)"
+    "CHC": "Chronic Hyperplastic Candidiasis (Candidal Leukoplakia)"
 }
 
 CLASS_DESCRIPTIONS = {

@@ -159,15 +159,21 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
           date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
           imageUrl: selectedImageUrl,
           status: 'Review Pending',
-          priority: prediction.confidence < 70 ? 'Low Confidence' : prediction.primaryFinding.includes('Carcinoma') || prediction.primaryFinding.includes('Erythroplakia') || prediction.primaryFinding.includes('OLK') ? 'High Priority' : 'Routine Review',
+          priority: prediction.isIndeterminate ? 'Low Confidence' : prediction.confidence < 70 ? 'Low Confidence' : prediction.primaryFinding.includes('Carcinoma') || prediction.primaryFinding.includes('Erythroplakia') || prediction.primaryFinding.includes('OLK') ? 'High Priority' : 'Routine Review',
           primaryFinding: prediction.primaryFinding,
           confidence: prediction.confidence,
-          modelUsed: activeModel?.name || 'MobileNetV4-OPMD',
+          modelUsed: activeModel?.name || 'ResNet-50',
           probabilityDistribution: prediction.probabilityDistribution,
           gradCamRegion: prediction.gradCamRegion,
           recommendedAction: prediction.recommendedAction,
           clinicalNotes: prediction.clinicalExplanation,
-          reportType: currentUser.role === 'doctor' ? 'Clinical Diagnostic' : 'Educational Case'
+          reportType: currentUser.role === 'doctor' ? 'Clinical Diagnostic' : 'Educational Case',
+          isIndeterminate: prediction.isIndeterminate,
+          topCandidateFinding: prediction.topCandidateFinding,
+          uncertaintyReasons: prediction.uncertaintyReasons,
+          top3Candidates: prediction.top3Candidates,
+          imageQuality: prediction.imageQuality,
+          scoreDisclaimer: prediction.scoreDisclaimer
         };
 
         setActiveCase(newCaseRecord);
@@ -811,19 +817,59 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
 
               {/* Differential Breakdown */}
               <div className="lg:col-span-5 space-y-4">
+
+                {/* Image Quality Advisory Banner */}
+                {activeCase.imageQuality && activeCase.imageQuality.warnings && activeCase.imageQuality.warnings.length > 0 && (
+                  <div className="p-4 bg-amber-50/90 border border-amber-200 rounded-2xl text-xs space-y-1.5 text-amber-900 shadow-sm">
+                    <div className="font-bold flex items-center gap-1.5 text-amber-800">
+                      <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                      <span>Image Quality Advisory ({activeCase.imageQuality.status})</span>
+                    </div>
+                    <ul className="list-disc list-inside text-[11px] text-amber-800/90 space-y-0.5">
+                      {activeCase.imageQuality.warnings.map((w, i) => (
+                        <li key={i}>{w}</li>
+                      ))}
+                    </ul>
+                    <p className="text-[10px] text-amber-700/80 italic pt-0.5">
+                      Quality thresholds are preliminary heuristic filters, not clinically validated cutoffs.
+                    </p>
+                  </div>
+                )}
+
+                {/* Diagnostic Score Card */}
                 <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200">
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-sm font-bold text-slate-900 font-hanken flex items-center gap-2">
                       <Layers className="w-4 h-4 text-teal-600" />
-                      Multi-Class Probability Distribution
+                      {activeCase.isIndeterminate ? 'Top Differential Candidates (Relative Scores)' : '5-Class Relative Score Distribution'}
                     </h3>
                     <span className="text-[10px] font-mono font-bold text-slate-500">
-                      {activeModel ? activeModel.architecture : 'MobileNetV4'}
+                      {activeModel ? activeModel.architecture : 'ResNet50'}
                     </span>
                   </div>
 
+                  {activeCase.isIndeterminate && activeCase.uncertaintyReasons && activeCase.uncertaintyReasons.length > 0 && (
+                    <div className="mb-3 p-2.5 bg-slate-100 border border-slate-200 rounded-xl text-[11px] text-slate-700 space-y-1">
+                      <div className="font-bold text-slate-800 flex items-center gap-1">
+                        <Info className="w-3.5 h-3.5 text-slate-500" />
+                        Uncertainty Criteria Triggered:
+                      </div>
+                      <ul className="list-disc list-inside text-slate-600 space-y-0.5 text-[10px]">
+                        {activeCase.uncertaintyReasons.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   <div className="space-y-3">
-                    {activeCase.probabilityDistribution.map((item, idx) => (
+                    {(activeCase.isIndeterminate && activeCase.top3Candidates && activeCase.top3Candidates.length > 0
+                      ? activeCase.top3Candidates.map(c => ({
+                          condition: c.condition,
+                          percentage: c.relativeScore
+                        }))
+                      : activeCase.probabilityDistribution
+                    ).map((item, idx) => (
                       <div key={idx} className="space-y-1">
                         <div className="flex justify-between text-xs">
                           <span className="font-semibold text-slate-800">{item.condition}</span>
@@ -843,6 +889,10 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                         </div>
                       </div>
                     ))}
+                  </div>
+
+                  <div className="mt-4 pt-3 border-t border-slate-200 text-[10px] text-slate-500 italic leading-snug">
+                    * Scores represent relative convolutional feature alignment across the 5 trained categories, not true disease probabilities. Clinical correlation & biopsy remain definitive.
                   </div>
                 </div>
 
