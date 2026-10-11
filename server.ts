@@ -521,7 +521,7 @@ async function startServer() {
   });
 
   // Active Model State
-  let activeTrainedModel: 'mobilenet' | 'resnet' = (process.env.ACTIVE_MODEL as any) || 'mobilenet';
+  let activeTrainedModel: 'mobilenet' | 'resnet' = (process.env.ACTIVE_MODEL as any) || 'resnet';
 
   // GET /api/models - Lists available models, versions, and training status
   app.get('/api/models', (_req, res) => {
@@ -702,23 +702,40 @@ async function startServer() {
       const execFileAsync = promisify(execFile);
 
       try {
-        const { stdout, stderr } = await execFileAsync('python', [
-          path.join(process.cwd(), 'predict.py'),
-          tempImgPath,
-          '--model',
-          targetModel,
-          '--json'
-        ], { timeout: 30000 });
+        let rawOutput = '';
+        try {
+          const { stdout } = await execFileAsync('python', [
+            path.join(process.cwd(), 'predict.py'),
+            tempImgPath,
+            '--model',
+            targetModel,
+            '--json'
+          ], {
+            timeout: 60000,
+            maxBuffer: 10 * 1024 * 1024,
+            env: {
+              ...process.env,
+              TF_CPP_MIN_LOG_LEVEL: '3',
+              TF_ENABLE_ONEDNN_OPTS: '0',
+              PYTHONIOENCODING: 'utf-8'
+            }
+          });
+          rawOutput = (stdout || '').trim();
+        } catch (execErr: any) {
+          rawOutput = (execErr?.stdout || '').trim();
+          if (!rawOutput) {
+            throw execErr;
+          }
+        }
 
         // Clean up temp file
         try { fs.unlinkSync(tempImgPath); } catch (_) {}
 
-        const rawOutput = (stdout || '').trim();
         const jsonStart = rawOutput.indexOf('{');
         const jsonEnd = rawOutput.lastIndexOf('}');
 
         if (jsonStart === -1 || jsonEnd === -1) {
-          throw new Error(`Invalid JSON output from Python predictor: ${rawOutput || stderr}`);
+          throw new Error(`Invalid JSON output from Python predictor: ${rawOutput}`);
         }
 
         const parsedResult = JSON.parse(rawOutput.substring(jsonStart, jsonEnd + 1));
