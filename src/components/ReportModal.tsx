@@ -111,23 +111,112 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
             </div>
           </div>
 
-          {/* Risk Factors & Clinical History */}
-          <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl text-xs flex flex-col md:flex-row justify-between gap-3">
-            <div>
-              <span className="font-semibold text-amber-900 block mb-1">Habits & Etiological Risk Profile:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {reportCase.habits.map((h, i) => (
-                  <span key={i} className="bg-white/80 border border-amber-300 text-amber-900 px-2 py-0.5 rounded text-[11px]">
-                    {h}
+          {/* Patient Clinical History & Risk Factors */}
+          {reportCase.patientHistory ? (
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <span className="font-bold text-slate-800 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-teal-600" />
+                  Structured Clinical History & Reported Symptoms
+                </span>
+                <span className="text-[10px] text-slate-500 italic">
+                  Source: Patient Intake & Clinical Interview
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-slate-700">
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Duration & Course</span>
+                  <strong className="text-slate-900">{reportCase.patientHistory.lesionDuration || reportCase.symptomDuration}</strong>
+                  <span className="text-slate-500 text-[10px] block">({reportCase.patientHistory.progression || 'Stable'})</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Pain & Stomatopyrosis</span>
+                  <strong className="text-slate-900">{reportCase.patientHistory.painLevel || 'None'}</strong>
+                  {reportCase.patientHistory.burningSensation && (
+                    <span className="text-amber-700 text-[10px] block font-semibold">+ Burning sensation</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Ulceration & Bleeding</span>
+                  <strong className="text-slate-900">{reportCase.patientHistory.ulceration || 'Absent'}</strong>
+                  <span className="text-slate-500 text-[10px] block">Bleed: {reportCase.patientHistory.bleeding || 'None'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">Trismus / Mouth Opening</span>
+                  <strong className="text-slate-900">{reportCase.patientHistory.trismusLevel || 'Normal (>35mm)'}</strong>
+                  {reportCase.patientHistory.difficultyEatingOrSwallowing && (
+                    <span className="text-rose-700 text-[10px] block font-semibold">+ Dysphagia / Eating difficulty</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Etiology & Exposures */}
+              <div className="pt-2 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-500 block text-[10px] font-medium">Tobacco Exposure:</span>
+                  <span className="font-semibold text-slate-800">
+                    {reportCase.patientHistory.tobaccoExposure?.type && reportCase.patientHistory.tobaccoExposure.type !== 'None'
+                      ? `${reportCase.patientHistory.tobaccoExposure.type} (${reportCase.patientHistory.tobaccoExposure.durationYears || 0} yrs)`
+                      : 'None'}
                   </span>
-                ))}
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-500 block text-[10px] font-medium">Areca Nut / Betel Quid:</span>
+                  <span className="font-semibold text-slate-800">
+                    {reportCase.patientHistory.arecaNutExposure?.chewing
+                      ? `Yes (${reportCase.patientHistory.arecaNutExposure.durationYears || 0} yrs, ${reportCase.patientHistory.arecaNutExposure.frequency || 'Daily'})`
+                      : 'None'}
+                  </span>
+                </div>
+                <div className="bg-white p-2 rounded-lg border border-slate-200">
+                  <span className="text-slate-500 block text-[10px] font-medium">Alcohol Consumption:</span>
+                  <span className="font-semibold text-slate-800">
+                    {reportCase.patientHistory.alcoholExposure?.status && reportCase.patientHistory.alcoholExposure.status !== 'None'
+                      ? `${reportCase.patientHistory.alcoholExposure.status} (${reportCase.patientHistory.alcoholExposure.durationYears || 0} yrs)`
+                      : 'None'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Medical History & Meds if present */}
+              {(reportCase.patientHistory.medicalHistory?.length || reportCase.patientHistory.medications || reportCase.patientHistory.additionalNotes) && (
+                <div className="pt-2 border-t border-slate-200 text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+                  {reportCase.patientHistory.medicalHistory?.length ? (
+                    <div><span className="font-semibold text-slate-700">Medical:</span> {reportCase.patientHistory.medicalHistory.join(', ')}</div>
+                  ) : null}
+                  {reportCase.patientHistory.medications ? (
+                    <div><span className="font-semibold text-slate-700">Medications:</span> {reportCase.patientHistory.medications}</div>
+                  ) : null}
+                  {reportCase.patientHistory.additionalNotes ? (
+                    <div><span className="font-semibold text-slate-700">History Notes:</span> {reportCase.patientHistory.additionalNotes}</div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Fallback for legacy cases */
+            <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-xl text-xs flex flex-col md:flex-row justify-between gap-3">
+              <div>
+                <span className="font-semibold text-amber-900 block mb-1">Habits & Etiological Risk Profile:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {reportCase.habits && reportCase.habits.length > 0 ? (
+                    reportCase.habits.map((h, i) => (
+                      <span key={i} className="bg-white/80 border border-amber-300 text-amber-900 px-2 py-0.5 rounded text-[11px]">
+                        {h}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-amber-800 italic">None recorded</span>
+                  )}
+                </div>
+              </div>
+              <div className="md:text-right">
+                <span className="font-semibold text-amber-900 block mb-1">Symptom History:</span>
+                <span className="text-amber-800">{reportCase.symptomDuration || 'Not documented'}</span>
               </div>
             </div>
-            <div className="md:text-right">
-              <span className="font-semibold text-amber-900 block mb-1">Symptom History:</span>
-              <span className="text-amber-800">{reportCase.symptomDuration}</span>
-            </div>
-          </div>
+          )}
 
           {/* Primary AI Diagnosis & Confidence */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
@@ -196,7 +285,10 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
 
                 {/* Probability Distribution */}
                 <div className="space-y-2">
-                  <div className="text-xs font-semibold text-slate-600">Differential Probability Matrix</div>
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                    <span>Differential Probability Matrix</span>
+                    <span className="text-[10px] text-slate-400 font-normal">ResNet50 Relative Output</span>
+                  </div>
                   {reportCase.probabilityDistribution.map((item, idx) => (
                     <div key={idx} className="space-y-1">
                       <div className="flex justify-between text-xs text-slate-700">
@@ -211,6 +303,9 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
                       </div>
                     </div>
                   ))}
+                  <div className="text-[10px] text-slate-400 italic pt-1">
+                    *Relative model scores reflect convolutional feature similarity. ResNet50 neural outputs are kept strictly independent from patient-reported symptoms.
+                  </div>
                 </div>
               </div>
             </div>

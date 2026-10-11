@@ -159,6 +159,52 @@ export interface AnalysisCase {
   images?: CaseImageRecord[];
   primaryImageId?: string;
   caseSummaryNotes?: string;
+  patientHistory?: PatientClinicalHistory;
+}
+
+export interface PatientClinicalHistory {
+  lesionDuration?: string;
+  progression?: string;
+  painLevel?: 'None' | 'Mild / Intermittent' | 'Severe / Persistent';
+  burningSensation?: boolean;
+  bleeding?: 'None' | 'Spontaneous' | 'On Contact / Mastication';
+  ulceration?: 'Absent' | 'Superficial Erosion' | 'Deep / Indurated Crater';
+  difficultyEatingOrSwallowing?: boolean;
+  trismusLevel?: 'None (>35mm)' | 'Mild (30-35mm)' | 'Moderate (20-30mm)' | 'Severe (<20mm)';
+  medicalHistory?: string[];
+  medicalHistoryNotes?: string;
+  medications?: string;
+  tobaccoExposure?: {
+    type?: 'Smoking' | 'Smokeless' | 'Both' | 'None';
+    durationYears?: number;
+    intensity?: string;
+  };
+  arecaNutExposure?: {
+    chewing?: boolean;
+    durationYears?: number;
+    frequency?: string;
+  };
+  alcoholExposure?: {
+    status?: 'None' | 'Occasional / Social' | 'Moderate' | 'Heavy';
+    durationYears?: number;
+  };
+  additionalNotes?: string;
+}
+
+export interface ConditionReferenceData {
+  canonicalCode: 'Normal' | 'OCA' | 'OLK' | 'OLP' | 'OSF';
+  canonicalName: string;
+  displayName: string;
+  category: 'Normal Mucosa' | 'Malignant Neoplasm' | 'Oral Potentially Malignant Disorder (OPMD)';
+  whoClassification: string;
+  typicalVisualFeatures: string[];
+  commonSymptoms: string[];
+  commonAnatomicalSites: string[];
+  relevantRiskFactors: string[];
+  overlappingCharacteristics: string[];
+  evaluationIndications: string[];
+  biopsyRationale: string;
+  literatureCitations: string[];
 }
 
 export type AnnotationTool = 'rectangle' | 'polygon' | 'freehand';

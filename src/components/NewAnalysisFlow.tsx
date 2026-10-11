@@ -5,7 +5,8 @@ import {
   UserProfile, 
   TrainedModel, 
   CaseImageRecord, 
-  LesionAnnotation 
+  LesionAnnotation,
+  PatientClinicalHistory 
 } from '../types';
 import { samplePresetImages } from '../data/mockData';
 import { 
@@ -14,6 +15,8 @@ import {
   InferredPrediction 
 } from '../services/imageAnalysisEngine';
 import { LesionAnnotatorCanvas } from './LesionAnnotatorCanvas';
+import { DifferentialComparisonCard } from './DifferentialComparisonCard';
+import { ClinicalReferenceModal } from './ClinicalReferenceModal';
 import { 
   ChevronRight, 
   ChevronLeft, 
@@ -43,7 +46,13 @@ import {
   Plus,
   RotateCcw,
   PenTool,
-  CheckSquare
+  CheckSquare,
+  BookOpen,
+  Activity,
+  HeartPulse,
+  Pill,
+  Calendar,
+  AlertTriangle
 } from 'lucide-react';
 
 interface NewAnalysisFlowProps {
@@ -63,14 +72,38 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
 }) => {
   const [currentStep, setCurrentStep] = useState<number>(1);
   
-  // Step 1 State: Case Information
+  // Step 1 State: Demographics & Anatomical Site
   const [patientId, setPatientId] = useState<string>(`PT-2024-${Math.floor(1000 + Math.random() * 9000)}`);
   const [patientName, setPatientName] = useState<string>('Robert Jenkins');
   const [patientAge, setPatientAge] = useState<number>(47);
   const [patientSex, setPatientSex] = useState<'Male' | 'Female' | 'Other'>('Male');
-  const [habits, setHabits] = useState<string[]>(['None / Non-smoker']);
   const [clinicalSite, setClinicalSite] = useState<AnalysisCase['clinicalSite']>('Buccal Mucosa');
-  const [symptomDuration, setSymptomDuration] = useState<string>('Routine oral mucosal screening examination; asymptomatic.');
+
+  // Step 1 State: Structured Patient Clinical History (Phase 3)
+  const [lesionDuration, setLesionDuration] = useState<string>('1–3 months');
+  const [progression, setProgression] = useState<string>('Slowly enlarging');
+  const [painLevel, setPainLevel] = useState<'None' | 'Mild / Intermittent' | 'Severe / Persistent'>('Mild / Intermittent');
+  const [burningSensation, setBurningSensation] = useState<boolean>(false);
+  const [bleeding, setBleeding] = useState<'None' | 'Spontaneous' | 'On Contact / Mastication'>('None');
+  const [ulceration, setUlceration] = useState<'Absent' | 'Superficial Erosion' | 'Deep / Indurated Crater'>('Absent');
+  const [difficultyEatingOrSwallowing, setDifficultyEatingOrSwallowing] = useState<boolean>(false);
+  const [trismusLevel, setTrismusLevel] = useState<'None (>35mm)' | 'Mild (30-35mm)' | 'Moderate (20-30mm)' | 'Severe (<20mm)'>('None (>35mm)');
+  const [medicalHistory, setMedicalHistory] = useState<string[]>(['None reported']);
+  const [medicalHistoryNotes, setMedicalHistoryNotes] = useState<string>('');
+  const [medications, setMedications] = useState<string>('');
+  const [habits, setHabits] = useState<string[]>(['Tobacco Smoking']);
+  const [tobaccoType, setTobaccoType] = useState<'None' | 'Smoking' | 'Smokeless' | 'Both'>('Smoking');
+  const [tobaccoDurationYears, setTobaccoDurationYears] = useState<number>(15);
+  const [tobaccoIntensity, setTobaccoIntensity] = useState<string>('10-12 cigarettes/day');
+  const [arecaNutChewing, setArecaNutChewing] = useState<boolean>(false);
+  const [arecaNutDurationYears, setArecaNutDurationYears] = useState<number>(0);
+  const [arecaNutFrequency, setArecaNutFrequency] = useState<string>('');
+  const [alcoholStatus, setAlcoholStatus] = useState<'None' | 'Occasional / Social' | 'Moderate' | 'Heavy'>('Occasional / Social');
+  const [symptomDuration, setSymptomDuration] = useState<string>('Solitary keratotic lesion on right buccal mucosa, painless, noticed 2 months ago during dental checkup.');
+
+  // Reference Modal State
+  const [isReferenceModalOpen, setIsReferenceModalOpen] = useState<boolean>(false);
+  const [selectedReferenceCode, setSelectedReferenceCode] = useState<'Normal' | 'OCA' | 'OLK' | 'OLP' | 'OSF'>('OLK');
 
   // Step 2 State: Multi-Image Management & Annotations
   const [caseImages, setCaseImages] = useState<CaseImageRecord[]>([
@@ -86,8 +119,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
   ]);
   const [activeImageId, setActiveImageId] = useState<string>(() => caseImages[0]?.id || '');
   const [customFilesLoaded, setCustomFilesLoaded] = useState<boolean>(false);
-  const [zoomLevel, setZoomLevel] = useState<number>(1);
-  const [rotation, setRotation] = useState<number>(0);
 
   // Helper accessors
   const activeImage = caseImages.find(img => img.id === activeImageId) || caseImages[0];
@@ -99,35 +130,66 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
   const [inferredData, setInferredData] = useState<InferredPrediction | null>(null);
 
   // Step 5 & 6 State: Result & Review
-  const [diagnosisAgreed, setDiagnosisAgreed] = useState<string>('Benign / Normal Mucosa');
-  const [biopsyUrgency, setBiopsyUrgency] = useState<AnalysisCase['recommendedAction']>('Routine Monitoring');
-  const [clinicalNotes, setClinicalNotes] = useState<string>('Diagnostic review based on deep morphological feature extraction.');
+  const [diagnosisAgreed, setDiagnosisAgreed] = useState<string>('Oral Leukoplakia (OLK)');
+  const [biopsyUrgency, setBiopsyUrgency] = useState<AnalysisCase['recommendedAction']>('Biopsy Recommended');
+  const [clinicalNotes, setClinicalNotes] = useState<string>('Diagnostic review based on ResNet50 morphological feature extraction and clinical history.');
   const [isSaved, setIsSaved] = useState<boolean>(false);
 
   // Active generated case
   const [activeCase, setActiveCase] = useState<AnalysisCase | null>(null);
 
-  // Available risk habits
-  const availableHabits = [
-    'Tobacco Smoking',
-    'Smokeless / Chewable Tobacco',
-    'Betel Quid / Areca Nut',
-    'Alcohol Consumption',
-    'Sharp Tooth / Mechanical Irritation',
-    'None / Non-smoker'
+  // Available systemic conditions
+  const availableMedicalConditions = [
+    'Hypertension',
+    'Type 2 Diabetes Mellitus',
+    'Autoimmune Disorder',
+    'Previous Oral Biopsy / OPMD',
+    'Immunosuppression / Chemotherapy',
+    'Gastroesophageal Reflux (GERD)',
+    'None reported'
   ];
 
-  const toggleHabit = (habit: string) => {
-    if (habit === 'None / Non-smoker') {
-      setHabits(['None / Non-smoker']);
+  const toggleMedicalCondition = (cond: string) => {
+    if (cond === 'None reported') {
+      setMedicalHistory(['None reported']);
       return;
     }
-    const filtered = habits.filter(h => h !== 'None / Non-smoker');
-    if (filtered.includes(habit)) {
-      setHabits(filtered.filter(h => h !== habit));
+    const filtered = medicalHistory.filter(c => c !== 'None reported');
+    if (filtered.includes(cond)) {
+      const next = filtered.filter(c => c !== cond);
+      setMedicalHistory(next.length === 0 ? ['None reported'] : next);
     } else {
-      setHabits([...filtered, habit]);
+      setMedicalHistory([...filtered, cond]);
     }
+  };
+
+  // Compile current structured patient history
+  const currentPatientHistory: PatientClinicalHistory = {
+    lesionDuration,
+    progression,
+    painLevel,
+    burningSensation,
+    bleeding,
+    ulceration,
+    difficultyEatingOrSwallowing,
+    trismusLevel,
+    medicalHistory,
+    medicalHistoryNotes,
+    medications,
+    tobaccoExposure: {
+      type: tobaccoType,
+      durationYears: tobaccoDurationYears,
+      intensity: tobaccoIntensity
+    },
+    arecaNutExposure: {
+      chewing: arecaNutChewing,
+      durationYears: arecaNutDurationYears,
+      frequency: arecaNutFrequency
+    },
+    alcoholExposure: {
+      status: alcoholStatus
+    },
+    additionalNotes: symptomDuration
   };
 
   // Multi-Image Upload handler
@@ -155,7 +217,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
         loadedCount++;
         if (loadedCount === fileList.length) {
           setCaseImages(prev => {
-            // If previous were only mock seed and no annotations, replace with user uploads
             const hasCustomBefore = customFilesLoaded;
             let updatedList: CaseImageRecord[];
             if (!hasCustomBefore) {
@@ -172,7 +233,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
       };
       reader.readAsDataURL(file);
     });
-    // Reset file input
     e.target.value = '';
   };
 
@@ -212,7 +272,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
             filename: file.name,
             fileSize: file.size,
             uploadedAt: new Date().toISOString(),
-            prediction: undefined // clear cached prediction
+            prediction: undefined
           };
         }
         return img;
@@ -228,7 +288,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
       isPrimary: img.id === id
     })));
 
-    // If active case already exists, update root fields to match newly chosen primary
     if (activeCase) {
       const newPrim = caseImages.find(img => img.id === id);
       if (newPrim && newPrim.prediction) {
@@ -280,7 +339,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
       annotations: []
     };
     setCaseImages(prev => {
-      // If previous was default seed, replace it
       if (prev.length === 1 && !customFilesLoaded && prev[0].filename.includes('standard_reference')) {
         newRecord.isPrimary = true;
         return [newRecord];
@@ -296,7 +354,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
     if (currentStep === 4) {
       let isMounted = true;
       setAnalysisProgress(10);
-      setAnalysisStage('Preprocessing clinical photographs & standardizing RGB channels...');
+      setAnalysisStage('Standardizing intraoral photographs for ResNet-50 tensor inputs...');
 
       const runBatchAnalysis = async () => {
         try {
@@ -308,7 +366,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
             if (!isMounted) return;
 
             setAnalysisProgress(Math.round(((i + 0.3) / totalImages) * 85));
-            setAnalysisStage(`Analyzing Photograph ${i + 1} of ${totalImages} (${currentImg.filename}) via ResNet50...`);
+            setAnalysisStage(`Evaluating Photograph ${i + 1} of ${totalImages} (${currentImg.filename}) via ResNet50...`);
 
             const prediction = await performOralLesionInference({
               imageUrl: currentImg.imageUrl,
@@ -329,9 +387,8 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
           if (!isMounted) return;
 
           setAnalysisProgress(95);
-          setAnalysisStage('Synthesizing per-photograph features and lesion bounds...');
+          setAnalysisStage('Correlating image features with patient history and WHO pathology reference...');
 
-          // Determine primary prediction from primary image or first
           const chosenPrimary = updatedImages.find(img => img.isPrimary) || updatedImages[0];
           const primaryPred = chosenPrimary.prediction!;
 
@@ -374,7 +431,8 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
             scoreDisclaimer: primaryPred.scoreDisclaimer,
             images: updatedImages,
             primaryImageId: chosenPrimary.id,
-            caseSummaryNotes: `Multi-image analysis completed for ${totalImages} intraoral photograph(s). Primary finding: ${primaryPred.primaryFinding} (${primaryPred.confidence}%).`
+            caseSummaryNotes: `Multi-image analysis completed for ${totalImages} intraoral photograph(s). Primary finding: ${primaryPred.primaryFinding} (${primaryPred.confidence}%).`,
+            patientHistory: currentPatientHistory
           };
 
           setActiveCase(newCaseRecord);
@@ -410,7 +468,8 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
         reviewedAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
         status: 'Completed',
         priority: 'Completed',
-        images: caseImages
+        images: caseImages,
+        patientHistory: currentPatientHistory
       };
       onAnalysisComplete(finalizedCase);
       setIsSaved(true);
@@ -418,12 +477,12 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
   };
 
   const steps = [
-    { num: 1, label: '01 Case', icon: 'person' },
-    { num: 2, label: '02 Photographs & Marks', icon: 'add_a_photo' },
+    { num: 1, label: '01 History & Symptoms', icon: 'person' },
+    { num: 2, label: '02 Photos & Marks', icon: 'add_a_photo' },
     { num: 3, label: '03 Quality Check', icon: 'task_alt' },
     { num: 4, label: '04 AI Inference', icon: 'neurology' },
-    { num: 5, label: '05 Multi-Image Result', icon: 'analytics' },
-    { num: 6, label: '06 Review & Finalize', icon: 'rate_review' },
+    { num: 5, label: '05 Differential', icon: 'analytics' },
+    { num: 6, label: '06 Final Review', icon: 'rate_review' },
   ];
 
   return (
@@ -434,31 +493,33 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-700">
             <span className="w-2 h-2 rounded-full bg-teal-600"></span>
-            Diagnostic Pipeline (Multi-Image & Lesion Marking)
+            Diagnostic Pipeline (Patient History & Clinical Differential)
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight font-hanken">
             AI-Assisted OPMD Screening
           </h1>
           <p className="text-sm text-slate-500">
-            Upload multiple intraoral captures, delineate lesion boundaries, and evaluate with ResNet50.
+            Comprehensive patient history intake, multi-image ResNet50 analysis, and evidence-based differential comparison.
           </p>
         </div>
 
         {/* Action pills & Active Model Badge */}
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => onNavigate('model_training')}
-            className="text-xs bg-slate-900 hover:bg-slate-800 text-teal-300 px-3 py-1.5 rounded-full font-bold flex items-center gap-1.5 border border-teal-500/30 transition-all shadow-sm"
+            onClick={() => setIsReferenceModalOpen(true)}
+            className="text-xs bg-slate-900 hover:bg-slate-800 text-teal-300 px-3.5 py-1.5 rounded-full font-bold flex items-center gap-1.5 border border-teal-500/30 transition-all shadow-sm"
           >
-            <Cpu className="w-3.5 h-3.5 text-teal-400" />
-            <span>Active Model: {activeModel ? activeModel.architecture : 'ResNet50'}</span>
-            <span className="text-[10px] bg-teal-500/20 text-teal-300 px-1.5 py-0.2 rounded-full">5-Class</span>
+            <BookOpen className="w-3.5 h-3.5 text-teal-400" />
+            <span>Symptom Reference (5-Class)</span>
           </button>
 
-          <span className="text-xs bg-slate-100 text-slate-600 px-3 py-1.5 rounded-full font-medium flex items-center gap-1.5 border border-slate-200">
-            <Images className="w-3.5 h-3.5 text-teal-600" />
-            <span>Photographs: {caseImages.length}</span>
-          </span>
+          <button
+            onClick={() => onNavigate('model_training')}
+            className="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-1.5 rounded-full font-medium flex items-center gap-1.5 border border-slate-200 transition-colors"
+          >
+            <Cpu className="w-3.5 h-3.5 text-teal-600" />
+            <span>Model: {activeModel ? activeModel.architecture : 'ResNet50'}</span>
+          </button>
         </div>
       </div>
 
@@ -499,119 +560,423 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
       {/* Step Content Card */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-6 sm:p-8">
         
-        {/* ================= STEP 1: CASE INFORMATION ================= */}
+        {/* ================= STEP 1: PATIENT RECORD & STRUCTURED CLINICAL HISTORY ================= */}
         {currentStep === 1 && (
-          <div className="space-y-6">
+          <div className="space-y-8">
             <div className="border-b border-slate-100 pb-4">
-              <h2 className="text-xl font-bold text-slate-900 font-hanken">Step 1: Patient Record & Clinical History</h2>
+              <h2 className="text-xl font-bold text-slate-900 font-hanken">
+                Step 1: Patient Record, Symptoms & Clinical History
+              </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Enter demographic information, chief anatomical lesion site, and habit history.
+                Structured clinical intake covering demographics, lesion chronology, subjective symptoms, functional limitations, and risk exposures.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5 text-sm">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Patient Identifier / ID</label>
-                <input
-                  type="text"
-                  value={patientId}
-                  onChange={(e) => setPatientId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 font-mono text-xs"
-                />
+            {/* Section 1: Demographics & Primary Anatomical Site */}
+            <div className="space-y-3">
+              <div className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5 text-teal-800">
+                <User className="w-4 h-4 text-teal-600" />
+                <span>1. Patient Demographics & Lesion Location</span>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Patient Full Name</label>
-                <input
-                  type="text"
-                  value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs"
-                />
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Patient ID / Identifier</label>
+                  <input
+                    type="text"
+                    value={patientId}
+                    onChange={(e) => setPatientId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 font-mono text-xs"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Age (Years)</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="120"
-                  value={patientAge}
-                  onChange={(e) => setPatientAge(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs"
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Patient Name / Record</label>
+                  <input
+                    type="text"
+                    value={patientName}
+                    onChange={(e) => setPatientName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs"
+                  />
+                </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Biological Sex</label>
-                <select
-                  value={patientSex}
-                  onChange={(e) => setPatientSex(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
-                >
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other / Undisclosed</option>
-                </select>
-              </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Age (Years)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="120"
+                    value={patientAge}
+                    onChange={(e) => setPatientAge(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs"
+                  />
+                </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">Primary Anatomical Site</label>
-                <select
-                  value={clinicalSite}
-                  onChange={(e) => setClinicalSite(e.target.value as any)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
-                >
-                  <option value="Buccal Mucosa">Buccal Mucosa (Cheek lining)</option>
-                  <option value="Lateral Tongue">Lateral Tongue (Ventral / Lateral borders - High Risk)</option>
-                  <option value="Floor of Mouth">Floor of Mouth (High Risk)</option>
-                  <option value="Hard Palate">Hard Palate</option>
-                  <option value="Soft Palate">Soft Palate / Oropharynx</option>
-                  <option value="Labial Mucosa">Labial Mucosa (Lips)</option>
-                  <option value="Gingiva">Gingiva / Alveolar Ridge</option>
-                </select>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Biological Sex</label>
+                  <select
+                    value={patientSex}
+                    onChange={(e) => setPatientSex(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other / Undisclosed</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-4">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Primary Anatomical Location</label>
+                  <select
+                    value={clinicalSite}
+                    onChange={(e) => setClinicalSite(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white font-medium"
+                  >
+                    <option value="Buccal Mucosa">Buccal Mucosa (Cheek lining - Common in OLK, OLP, OSF)</option>
+                    <option value="Lateral Tongue">Lateral Tongue (Ventral / Lateral borders - Highest Malignancy Risk)</option>
+                    <option value="Floor of Mouth">Floor of Mouth (High Malignancy Risk)</option>
+                    <option value="Hard Palate">Hard Palate</option>
+                    <option value="Soft Palate">Soft Palate / Oropharynx / Uvula</option>
+                    <option value="Labial Mucosa">Labial Mucosa (Lips & Commissures)</option>
+                    <option value="Gingiva">Gingiva / Alveolar Ridge</option>
+                  </select>
+                </div>
               </div>
             </div>
 
-            {/* Risk Habits Selector */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-2">Habits & Etiological Risk Factors</label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {availableHabits.map((habit) => {
-                  const isSelected = habits.includes(habit);
-                  return (
+            {/* Section 2: Chronology & Evolution */}
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5 text-teal-800">
+                <Calendar className="w-4 h-4 text-teal-600" />
+                <span>2. Lesion Chronology & Progression Pattern</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Estimated Lesion Duration</label>
+                  <select
+                    value={lesionDuration}
+                    onChange={(e) => setLesionDuration(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="< 2 weeks">&lt; 2 weeks (Acute / Reactive observation window)</option>
+                    <option value="2–4 weeks">2–4 weeks (Persistent beyond 14-day protocol)</option>
+                    <option value="1–3 months">1–3 months (Subacute chronic)</option>
+                    <option value="3–6 months">3–6 months (Established chronic)</option>
+                    <option value="> 6 months">&gt; 6 months (Long-standing lesion)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Reported Progression Pattern</label>
+                  <select
+                    value={progression}
+                    onChange={(e) => setProgression(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="Stable / Unchanged">Stable / Unchanged size</option>
+                    <option value="Slowly enlarging">Slowly enlarging over months</option>
+                    <option value="Rapidly spreading">Rapidly spreading / Expanding (Suspicious)</option>
+                    <option value="Recurrent / Episodic">Recurrent / Episodic flaring (Common in OLP)</option>
+                    <option value="Regressing">Regressing following irritant cessation</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Section 3: Patient-Reported Mucosal Symptoms & Functional Assessment */}
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5 text-teal-800">
+                <Activity className="w-4 h-4 text-teal-600" />
+                <span>3. Subjective Mucosal Symptoms & Functional Limitations</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
+                
+                {/* Pain Level */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Pain / Tenderness</label>
+                  <select
+                    value={painLevel}
+                    onChange={(e) => setPainLevel(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="None">None (Painless / Asymptomatic)</option>
+                    <option value="Mild / Intermittent">Mild / Intermittent soreness</option>
+                    <option value="Severe / Persistent">Severe / Persistent pain (Ref. Otalgia)</option>
+                  </select>
+                </div>
+
+                {/* Burning Sensation */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Burning Sensation (Stomatopyrosis)</label>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
-                      key={habit}
                       type="button"
-                      onClick={() => toggleHabit(habit)}
-                      className={`p-2.5 rounded-xl text-xs text-left border flex items-center justify-between transition-all ${
-                        isSelected
-                          ? 'bg-teal-50/80 border-teal-500 text-teal-900 font-semibold shadow-xs'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      onClick={() => setBurningSensation(false)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                        !burningSensation 
+                          ? 'bg-slate-100 border-slate-400 text-slate-900' 
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      <span className="truncate">{habit}</span>
-                      {isSelected ? (
-                        <Check className="w-4 h-4 text-teal-600 flex-shrink-0 ml-1" />
-                      ) : (
-                        <div className="w-4 h-4 rounded-full border border-slate-300 flex-shrink-0 ml-1"></div>
-                      )}
+                      Absent
                     </button>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setBurningSensation(true)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                        burningSensation 
+                          ? 'bg-rose-50 border-rose-500 text-rose-900 shadow-xs' 
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Present (Spicy foods)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bleeding Tendency */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Bleeding Tendency</label>
+                  <select
+                    value={bleeding}
+                    onChange={(e) => setBleeding(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="None">None</option>
+                    <option value="On Contact / Mastication">On contact / brushing / chewing</option>
+                    <option value="Spontaneous">Spontaneous bleeding (Fragile tissue)</option>
+                  </select>
+                </div>
+
+                {/* Ulceration */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Ulceration / Mucosal Breakdown</label>
+                  <select
+                    value={ulceration}
+                    onChange={(e) => setUlceration(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white"
+                  >
+                    <option value="Absent">Absent (Intact mucosal surface)</option>
+                    <option value="Superficial Erosion">Superficial erosion / Atrophy</option>
+                    <option value="Deep / Indurated Crater">Deep / Indurated crater with slough</option>
+                  </select>
+                </div>
+
+                {/* Mouth Opening (Trismus) */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Mouth Opening / Trismus</label>
+                  <select
+                    value={trismusLevel}
+                    onChange={(e) => setTrismusLevel(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs bg-white font-medium"
+                  >
+                    <option value="None (>35mm)">Normal Opening (&gt; 35 mm)</option>
+                    <option value="Mild (30-35mm)">Mild limitation (30–35 mm)</option>
+                    <option value="Moderate (20-30mm)">Moderate restriction (20–30 mm - OSF)</option>
+                    <option value="Severe (<20mm)">Severe trismus (&lt; 20 mm - Advanced OSF)</option>
+                  </select>
+                </div>
+
+                {/* Swallowing difficulty */}
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1.5">Eating / Swallowing (Dysphagia)</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDifficultyEatingOrSwallowing(false)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                        !difficultyEatingOrSwallowing 
+                          ? 'bg-slate-100 border-slate-400 text-slate-900' 
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Normal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDifficultyEatingOrSwallowing(true)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                        difficultyEatingOrSwallowing 
+                          ? 'bg-rose-50 border-rose-500 text-rose-900 shadow-xs' 
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      Difficulty Reported
+                    </button>
+                  </div>
+                </div>
+
               </div>
             </div>
 
-            {/* Clinical Description */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Clinical Signs & Symptom Duration</label>
-              <textarea
-                rows={3}
-                value={symptomDuration}
-                onChange={(e) => setSymptomDuration(e.target.value)}
-                placeholder="Describe texture, coloration, borders, tenderness, and symptom duration..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 text-slate-900 text-xs"
-              />
+            {/* Section 4: Etiological Exposures & Carcinogens */}
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5 text-teal-800">
+                <Flame className="w-4 h-4 text-teal-600" />
+                <span>4. Etiological Risk Exposures (Tobacco, Areca Nut, Alcohol)</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                
+                {/* Tobacco */}
+                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                  <span className="font-semibold text-slate-800 block">Tobacco Exposure:</span>
+                  <select
+                    value={tobaccoType}
+                    onChange={(e) => setTobaccoType(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+                  >
+                    <option value="None">Non-user</option>
+                    <option value="Smoking">Smoking (Cigarettes, Bidis)</option>
+                    <option value="Smokeless">Smokeless (Chewable, Snuff)</option>
+                    <option value="Both">Both Smoking & Smokeless</option>
+                  </select>
+                  {tobaccoType !== 'None' && (
+                    <div className="space-y-1.5 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Intensity (e.g. 10 cigs/day)"
+                        value={tobaccoIntensity}
+                        onChange={(e) => setTobaccoIntensity(e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        placeholder="Years of usage"
+                        value={tobaccoDurationYears || ''}
+                        onChange={(e) => setTobaccoDurationYears(Number(e.target.value))}
+                        className="w-full px-2 py-1 rounded border border-slate-300 text-xs bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Areca Nut / Betel Quid */}
+                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                  <span className="font-semibold text-slate-800 block">Areca Nut / Betel Quid (Pan/Gutkha):</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setArecaNutChewing(false)}
+                      className={`py-1.5 px-2 rounded-lg border text-xs font-semibold ${
+                        !arecaNutChewing ? 'bg-slate-200 border-slate-400 text-slate-900' : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Non-Chewer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setArecaNutChewing(true)}
+                      className={`py-1.5 px-2 rounded-lg border text-xs font-semibold ${
+                        arecaNutChewing ? 'bg-rose-100 border-rose-500 text-rose-900' : 'bg-white border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Active Chewer
+                    </button>
+                  </div>
+                  {arecaNutChewing && (
+                    <div className="space-y-1.5 pt-1">
+                      <input
+                        type="text"
+                        placeholder="Daily quids (e.g. 4-6 quids/day)"
+                        value={arecaNutFrequency}
+                        onChange={(e) => setArecaNutFrequency(e.target.value)}
+                        className="w-full px-2 py-1 rounded border border-slate-300 text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        placeholder="Duration in years"
+                        value={arecaNutDurationYears || ''}
+                        onChange={(e) => setArecaNutDurationYears(Number(e.target.value))}
+                        className="w-full px-2 py-1 rounded border border-slate-300 text-xs bg-white"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Alcohol */}
+                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
+                  <span className="font-semibold text-slate-800 block">Alcohol Exposure:</span>
+                  <select
+                    value={alcoholStatus}
+                    onChange={(e) => setAlcoholStatus(e.target.value as any)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-slate-900"
+                  >
+                    <option value="None">None / Abstinent</option>
+                    <option value="Occasional / Social">Occasional / Social</option>
+                    <option value="Moderate">Moderate regular</option>
+                    <option value="Heavy">Heavy (Synergistic risk)</option>
+                  </select>
+                  <p className="text-[10px] text-slate-500 italic pt-1">
+                    Alcohol acts synergistically with tobacco to increase mucosal epithelial permeability.
+                  </p>
+                </div>
+
+              </div>
+            </div>
+
+            {/* Section 5: Systemic Medical History & Medications (Optional) */}
+            <div className="space-y-3 pt-4 border-t border-slate-100">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-slate-800 uppercase tracking-wide flex items-center gap-1.5 text-teal-800">
+                  <HeartPulse className="w-4 h-4 text-teal-600" />
+                  <span>5. Relevant Medical History & Medications</span>
+                </div>
+                <span className="text-[11px] text-slate-400 font-medium">Optional Fields</span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Systemic Conditions:</label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {availableMedicalConditions.map((cond) => {
+                    const isSelected = medicalHistory.includes(cond);
+                    return (
+                      <button
+                        key={cond}
+                        type="button"
+                        onClick={() => toggleMedicalCondition(cond)}
+                        className={`p-2 rounded-xl text-xs text-left border flex items-center justify-between transition-all ${
+                          isSelected
+                            ? 'bg-teal-50 border-teal-500 text-teal-900 font-semibold'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="truncate">{cond}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-teal-600 flex-shrink-0 ml-1" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-1">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Current Medications (Optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Beta-blockers, ACE inhibitors, inhalers..."
+                    value={medications}
+                    onChange={(e) => setMedications(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white text-slate-900"
+                  />
+                  <span className="text-[10px] text-slate-400 mt-0.5 block">
+                    Important for identifying potential lichenoid drug eruptions.
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Clinical Remarks & Narrative</label>
+                  <input
+                    type="text"
+                    value={symptomDuration}
+                    onChange={(e) => setSymptomDuration(e.target.value)}
+                    placeholder="Summarize lesion presentation, border texture, and patient complaints..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs bg-white text-slate-900"
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Bottom Controls */}
@@ -621,7 +986,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 onClick={() => setCurrentStep(2)}
                 className="px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs shadow-md shadow-teal-700/20 flex items-center gap-2 transition-all hover:scale-[1.01]"
               >
-                <span>Continue to Photograph Selection & Marking</span>
+                <span>Continue to Photograph Selection & Lesion Marking</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -734,7 +1099,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
 
                           {/* Action controls for this specific image */}
                           <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
-                            {/* Make Primary toggle */}
                             {!isPrimary && (
                               <button
                                 type="button"
@@ -747,7 +1111,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                               </button>
                             )}
 
-                            {/* Replace button with hidden file input */}
                             <label className="p-1.5 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 cursor-pointer transition-colors" title="Replace this image">
                               <RotateCcw className="w-3.5 h-3.5" />
                               <input
@@ -762,7 +1125,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                               />
                             </label>
 
-                            {/* Remove button */}
                             {caseImages.length > 1 && (
                               <button
                                 type="button"
@@ -858,7 +1220,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold text-xs flex items-center gap-1.5"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span>Back to Patient Data</span>
+                <span>Back to Patient History</span>
               </button>
               <button
                 type="button"
@@ -884,7 +1246,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
 
             {/* Multi-Image Quality Strip */}
             <div className="flex items-center gap-2 overflow-x-auto pb-2">
-              {caseImages.map((img, idx) => (
+              {caseImages.map((img) => (
                 <button
                   key={img.id}
                   type="button"
@@ -1008,7 +1370,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
           </div>
         )}
 
-        {/* ================= STEP 5: MULTI-IMAGE RESULTS & MARKINGS ================= */}
+        {/* ================= STEP 5: MULTI-IMAGE RESULTS & DIFFERENTIAL COMPARISON ================= */}
         {currentStep === 5 && activeCase && (
           <div className="space-y-6">
             
@@ -1151,7 +1513,6 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                   </span>
                 </div>
 
-                {/* LesionAnnotatorCanvas with Grad-CAM and vector overlays */}
                 <LesionAnnotatorCanvas
                   imageUrl={activeImage.imageUrl}
                   annotations={activeImage.annotations}
@@ -1270,6 +1631,19 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
 
               </div>
             </div>
+
+            {/* Differential Comparison Card (Phase 3 Integration) */}
+            <DifferentialComparisonCard
+              top3Candidates={activeImage.prediction?.top3Candidates || activeCase.top3Candidates}
+              probabilities={activeImage.prediction?.probabilityDistribution || activeCase.probabilityDistribution}
+              isIndeterminate={activeImage.prediction?.isIndeterminate ?? activeCase.isIndeterminate}
+              patientHistory={currentPatientHistory}
+              clinicalSite={clinicalSite}
+              onOpenReferenceModal={(code) => {
+                setSelectedReferenceCode(code);
+                setIsReferenceModalOpen(true);
+              }}
+            />
 
             {/* Case-Level Synthesis & Multi-Photograph Summary Card */}
             <div className="p-5 bg-slate-900 text-white rounded-2xl border border-slate-800 space-y-4">
@@ -1411,7 +1785,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 <div className="space-y-2">
                   <div className="text-[11px] font-semibold text-slate-700">Attached Photographs ({caseImages.length}):</div>
                   <div className="grid grid-cols-3 gap-2">
-                    {caseImages.map((img, i) => (
+                    {caseImages.map((img) => (
                       <div key={img.id} className="relative rounded-xl overflow-hidden border border-slate-300 aspect-square">
                         <img
                           src={img.imageUrl}
@@ -1437,6 +1811,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 <div className="text-xs space-y-1.5 text-slate-600 pt-2 border-t border-slate-200">
                   <div><strong>Patient:</strong> {patientName} ({patientAge}y, {patientSex})</div>
                   <div><strong>Site:</strong> {clinicalSite}</div>
+                  <div><strong>Duration / Symptoms:</strong> {lesionDuration} • Pain: {painLevel} {burningSensation ? '• Burning: Yes' : ''}</div>
                   <div><strong>Confirmed Finding:</strong> {diagnosisAgreed}</div>
                   <div><strong>Triage:</strong> {biopsyUrgency}</div>
                   <div><strong>Signee:</strong> {currentUser.name} ({currentUser.clinicalRole || 'Specialist'})</div>
@@ -1445,7 +1820,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 {isSaved ? (
                   <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center gap-2 font-semibold">
                     <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                    <span>Case Signed & Successfully Saved with Multi-Image Records!</span>
+                    <span>Case Signed & Successfully Saved with History & Multi-Image Records!</span>
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 pt-2">
@@ -1455,7 +1830,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                       className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl font-bold text-xs shadow-md shadow-teal-700/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.01]"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      <span>Sign & Finalize Multi-Image Case Record</span>
+                      <span>Sign & Finalize Complete Case Record</span>
                     </button>
                   </div>
                 )}
@@ -1470,7 +1845,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                 className="px-5 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold text-xs flex items-center gap-1.5"
               >
                 <ChevronLeft className="w-4 h-4" />
-                <span>Back to Multi-Image Result</span>
+                <span>Back to Differential Result</span>
               </button>
 
               <div className="flex items-center gap-3">
@@ -1482,7 +1857,8 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                       primaryFinding: diagnosisAgreed as OpmdCondition,
                       recommendedAction: biopsyUrgency,
                       clinicalNotes: clinicalNotes,
-                      images: caseImages
+                      images: caseImages,
+                      patientHistory: currentPatientHistory
                     })}
                     className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs flex items-center gap-2"
                   >
@@ -1506,6 +1882,14 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
         )}
 
       </div>
+
+      {/* Evidence-Based Clinical Reference Browser Modal */}
+      <ClinicalReferenceModal
+        isOpen={isReferenceModalOpen}
+        onClose={() => setIsReferenceModalOpen(false)}
+        initialSelectedCode={selectedReferenceCode}
+      />
+
     </div>
   );
 };

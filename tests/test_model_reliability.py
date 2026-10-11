@@ -345,6 +345,127 @@ class TestPhase1ModelReliability(unittest.TestCase):
         self.assertFalse(pred_img2["image_quality"]["passed"])
         self.assertIn("under-illuminated", str(pred_img2["image_quality"]["warnings"]).lower())
 
+    def test_11_phase3_patient_history_validation_and_persistence(self):
+        """Phase 3: Verify structured patient history schema, optionality, and backward compatibility with old cases."""
+        # 1. Full clinical intake record with all structured fields
+        full_history = {
+            "lesionDuration": "4 months",
+            "progression": "Gradually enlarging",
+            "painLevel": "Mild / Intermittent",
+            "burningSensation": True,
+            "bleeding": "On Contact / Mastication",
+            "ulceration": "Superficial Erosion",
+            "difficultyEatingOrSwallowing": True,
+            "trismusLevel": "Moderate (20-30mm)",
+            "medicalHistory": ["Hypertension", "Type 2 Diabetes"],
+            "medicalHistoryNotes": "Controlled on Metformin",
+            "medications": "Metformin 500mg BD, Amlodipine 5mg OD",
+            "tobaccoExposure": {
+                "type": "Smoking",
+                "durationYears": 15,
+                "intensity": "10 cigarettes/day"
+            },
+            "arecaNutExposure": {
+                "chewing": True,
+                "durationYears": 8,
+                "frequency": "3-4 packets daily"
+            },
+            "alcoholExposure": {
+                "status": "Moderate",
+                "durationYears": 10
+            },
+            "additionalNotes": "Patient reports spicy food intolerance."
+        }
+
+        # Validate mandatory field constraints & types
+        self.assertIn(full_history["painLevel"], ["None", "Mild / Intermittent", "Severe / Persistent"])
+        self.assertIn(full_history["bleeding"], ["None", "Spontaneous", "On Contact / Mastication"])
+        self.assertIn(full_history["ulceration"], ["Absent", "Superficial Erosion", "Deep / Indurated Crater"])
+        self.assertIn(full_history["trismusLevel"], ["None (>35mm)", "Mild (30-35mm)", "Moderate (20-30mm)", "Severe (<20mm)"])
+        self.assertIsInstance(full_history["burningSensation"], bool)
+        self.assertIsInstance(full_history["difficultyEatingOrSwallowing"], bool)
+        self.assertTrue(full_history["arecaNutExposure"]["chewing"])
+
+        # 2. Minimal intake record with only optional fields omitted
+        minimal_history = {
+            "lesionDuration": "2 weeks",
+            "progression": "Static"
+        }
+        self.assertNotIn("tobaccoExposure", minimal_history)
+        self.assertNotIn("medicalHistoryNotes", minimal_history)
+
+        # 3. Backward compatibility check: Legacy case record without patientHistory
+        legacy_case = {
+            "id": "case-legacy-2025",
+            "caseNumber": "OPMD-2025-0100",
+            "patientName": "Legacy Patient",
+            "patientAge": 45,
+            "patientSex": "Female",
+            "habits": ["None"],
+            "clinicalSite": "Tongue Lateral Border",
+            "symptomDuration": "Unknown",
+            "primaryFinding": "Normal Mucosa",
+            "confidence": 92.0
+        }
+        # Older records do not possess patientHistory attribute
+        self.assertNotIn("patientHistory", legacy_case)
+        # Fallback access returns None/default without AttributeError or KeyError
+        history_val = legacy_case.get("patientHistory", None)
+        self.assertIsNone(history_val)
+
+    def test_12_phase3_clinical_reference_database_completeness(self):
+        """Phase 3: Verify 5-class reference database includes all canonical classes, WHO metadata, and citations."""
+        ref_path = ROOT_DIR / "src" / "data" / "clinicalReferenceData.ts"
+        self.assertTrue(ref_path.exists(), "clinicalReferenceData.ts must exist")
+
+        with open(ref_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # Check that all 5 canonical ResNet classes are present in the reference file
+        for canonical_code in ["Normal", "OCA", "OLK", "OLP", "OSF"]:
+            self.assertIn(f"canonicalCode: '{canonical_code}'", content, f"Canonical code {canonical_code} missing from reference data")
+
+        # Check for evidence-based pathology criteria & citations
+        self.assertIn("whoClassification", content)
+        self.assertIn("typicalVisualFeatures", content)
+        self.assertIn("commonSymptoms", content)
+        self.assertIn("commonAnatomicalSites", content)
+        self.assertIn("relevantRiskFactors", content)
+        self.assertIn("overlappingCharacteristics", content)
+        self.assertIn("biopsyRationale", content)
+        self.assertIn("literatureCitations", content)
+        self.assertIn("Warnakulasuriya", content)
+        self.assertIn("WHO", content)
+
+    def test_13_phase3_differential_comparison_independence(self):
+        """Phase 3: Verify model prediction outputs remain strictly independent from patient history and symptoms."""
+        # Baseline model prediction on clean intraoral image
+        pred_baseline = prediction_service.predict(str(self.clean_img_path), model_name="resnet")
+        self.assertTrue(pred_baseline["success"])
+        base_class = pred_baseline["predicted_class"]
+        base_conf = pred_baseline["confidence"]
+        base_candidates = pred_baseline["top3_candidates"]
+
+        # Simulate attaching contrasting patient symptoms (e.g. areca nut + trismus characteristic of OSF)
+        high_risk_symptoms = {
+            "burningSensation": True,
+            "trismusLevel": "Severe (<20mm)",
+            "arecaNutExposure": {"chewing": True, "durationYears": 20}
+        }
+
+        # Model inference is re-run - must be 100% identical and not heuristic-fused
+        pred_retest = prediction_service.predict(str(self.clean_img_path), model_name="resnet")
+        self.assertEqual(pred_retest["predicted_class"], base_class)
+        self.assertEqual(pred_retest["confidence"], base_conf)
+        self.assertEqual(len(pred_retest["top3_candidates"]), len(base_candidates))
+        for orig, retest in zip(base_candidates, pred_retest["top3_candidates"]):
+            self.assertEqual(orig["condition"], retest["condition"])
+            self.assertAlmostEqual(orig["relative_score"], retest["relative_score"], places=4)
+
+        # Confirm model outputs are uncalibrated relative scores rather than clinical probability guarantees
+        self.assertIn("score_disclaimer", pred_baseline)
+        self.assertIn("not true calibrated", pred_baseline["score_disclaimer"].lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

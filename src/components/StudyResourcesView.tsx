@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { StudyModule } from '../types';
+import { ClinicalReferenceModal } from './ClinicalReferenceModal';
 import { 
   BookOpen, 
   CheckCircle2, 
@@ -109,6 +110,9 @@ export const StudyResourcesView: React.FC<StudyResourcesViewProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   
+  // Reference Browser State
+  const [referenceModalOpen, setReferenceModalOpen] = useState<boolean>(false);
+
   // Quiz State
   const [quizOpen, setQuizOpen] = useState<boolean>(false);
   const [currentQuizIndex, setCurrentQuizIndex] = useState<number>(0);
@@ -177,13 +181,23 @@ export const StudyResourcesView: React.FC<StudyResourcesViewProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => { resetQuiz(); }}
-          className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md flex items-center gap-2 transition-all hover:scale-[1.02]"
-        >
-          <HelpCircle className="w-4 h-4 text-teal-400" />
-          <span>Launch Clinical Quiz (5 Questions)</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => setReferenceModalOpen(true)}
+            className="px-4 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 font-bold text-xs shadow-sm flex items-center gap-2 transition-all hover:scale-[1.02]"
+          >
+            <BookMarked className="w-4 h-4 text-teal-600" />
+            <span>5-Class Clinical Reference</span>
+          </button>
+
+          <button
+            onClick={() => { resetQuiz(); }}
+            className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-md flex items-center gap-2 transition-all hover:scale-[1.02]"
+          >
+            <HelpCircle className="w-4 h-4 text-teal-400" />
+            <span>Launch Clinical Quiz (5 Questions)</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter and Search */}
@@ -511,6 +525,12 @@ export const StudyResourcesView: React.FC<StudyResourcesViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* 5-Class Clinical Pathology Reference Browser */}
+      <ClinicalReferenceModal
+        isOpen={referenceModalOpen}
+        onClose={() => setReferenceModalOpen(false)}
+      />
 
     </div>
   );
