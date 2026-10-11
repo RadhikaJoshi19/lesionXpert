@@ -464,7 +464,7 @@ async function startServer() {
   // ROLE-PROTECTED API ROUTES
   // ========================================================
 
-  // Doctor-Only Route Example: Clinical Review Queue & High Risk Cases
+  // Doctor-Only Route: Clinical Review Queue & High Risk Cases
   app.get('/api/doctor/dashboard-summary', requireDoctor, (req: AuthenticatedRequest, res: Response) => {
     res.json({
       success: true,
@@ -475,6 +475,34 @@ async function startServer() {
       urgentReviews: 2,
       lastAudit: new Date().toISOString()
     });
+  });
+
+  // Doctor-Only Route: Authenticate and Sign Off Clinical Case Review
+  app.post('/api/doctor/sign-off', requireDoctor, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { caseId, validatedCondition, recommendedAction, clinicalNotes } = req.body;
+      if (!caseId) {
+        return res.status(400).json({ success: false, error: 'caseId parameter is required.' });
+      }
+
+      const doctor = req.user!;
+      const reviewedAt = new Date().toISOString();
+
+      return res.json({
+        success: true,
+        message: `Case ${caseId} review successfully signed and authenticated by Dr. ${doctor.full_name}.`,
+        caseId,
+        status: 'Completed',
+        validatedCondition: validatedCondition || 'Verified Diagnosis',
+        recommendedAction: recommendedAction || 'Biopsy Recommended',
+        clinicalNotes: clinicalNotes || `Reviewed and digitally signed by supervising clinician.`,
+        reviewedBy: doctor.full_name,
+        reviewedAt
+      });
+    } catch (err: any) {
+      console.error('[DOCTOR SIGN-OFF ERROR]:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Failed to authenticate clinical review.' });
+    }
   });
 
   // Dental Student-Only Route Example: Study Center & Academic Mastery
@@ -684,16 +712,57 @@ async function startServer() {
       const tempImgPath = path.join(tempDir, `infer_${Date.now()}.jpg`);
 
       if (imageUrl.startsWith('data:')) {
+        // Validate MIME type for data URLs
+        if (!imageUrl.startsWith('data:image/jpeg;base64,') &&
+            !imageUrl.startsWith('data:image/jpg;base64,') &&
+            !imageUrl.startsWith('data:image/png;base64,') &&
+            !imageUrl.startsWith('data:image/webp;base64,')) {
+          return res.status(400).json({ success: false, error: 'Invalid image format. Allowed formats: JPEG, PNG, WebP.' });
+        }
         const base64Data = imageUrl.replace(/^data:image\/\w+;base64,/, '');
         fs.writeFileSync(tempImgPath, Buffer.from(base64Data, 'base64'));
-      } else if (fs.existsSync(imageUrl)) {
-        fs.copyFileSync(imageUrl, tempImgPath);
       } else if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-        const fetchRes = await fetch(imageUrl);
-        const buffer = Buffer.from(await fetchRes.arrayBuffer());
-        fs.writeFileSync(tempImgPath, buffer);
+        // Prevent SSRF to loopback / local IP space
+        try {
+          const parsedUrl = new URL(imageUrl);
+          const host = parsedUrl.hostname.toLowerCase();
+          if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host.startsWith('192.168.') || host.startsWith('10.') || host === '169.254.169.254') {
+            return res.status(400).json({ success: false, error: 'Access to private network hosts is restricted.' });
+          }
+          const fetchRes = await fetch(imageUrl);
+          if (!fetchRes.ok) {
+            return res.status(400).json({ success: false, error: `Could not fetch remote image (HTTP ${fetchRes.status}).` });
+          }
+          const buffer = Buffer.from(await fetchRes.arrayBuffer());
+          fs.writeFileSync(tempImgPath, buffer);
+        } catch (fetchErr: any) {
+          return res.status(400).json({ success: false, error: `Failed to fetch external image: ${fetchErr?.message || 'Network error'}` });
+        }
       } else {
-        return res.status(400).json({ success: false, error: 'Invalid or inaccessible image input.' });
+        // Validate local file path against path traversal and verify extension
+        const normalizedPath = path.resolve(process.cwd(), imageUrl);
+        const allowedDirs = [
+          path.resolve(process.cwd(), 'mouth_data'),
+          path.resolve(process.cwd(), 'reports'),
+          path.resolve(process.cwd(), 'database'),
+          path.resolve(process.cwd(), 'tests')
+        ];
+        const isWithinAllowedDir = allowedDirs.some(dir => normalizedPath.startsWith(dir));
+        const ext = path.extname(normalizedPath).toLowerCase();
+        const isAllowedExt = ['.jpg', '.jpeg', '.png', '.webp', '.bmp'].includes(ext);
+
+        if (!isWithinAllowedDir || !isAllowedExt) {
+          return res.status(400).json({
+            success: false,
+            error: 'Access denied: local file path must be an image (.jpg, .png, .webp) inside designated clinical directories.'
+          });
+        }
+
+        if (!fs.existsSync(normalizedPath)) {
+          return res.status(404).json({ success: false, error: 'Specified clinical image file does not exist.' });
+        }
+
+        fs.copyFileSync(normalizedPath, tempImgPath);
       }
 
       // Execute Python prediction tool

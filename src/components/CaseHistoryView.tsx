@@ -126,14 +126,28 @@ export const CaseHistoryView: React.FC<CaseHistoryViewProps> = ({
                 <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-3">
-                      <img
-                        src={c.imageUrl}
-                        alt={c.patientName}
-                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 flex-shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
+                      <div className="relative flex-shrink-0">
+                        <img
+                          src={c.imageUrl}
+                          alt={c.patientName}
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200"
+                          referrerPolicy="no-referrer"
+                        />
+                        {c.images && c.images.length > 1 && (
+                          <span className="absolute -bottom-1 -right-1 bg-slate-900 text-teal-300 text-[9px] font-mono px-1 rounded-full border border-slate-700 shadow-sm" title={`${c.images.length} captures recorded`}>
+                            {c.images.length}
+                          </span>
+                        )}
+                      </div>
                       <div>
-                        <div className="font-bold text-slate-900 text-sm">{c.patientName}</div>
+                        <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <span>{c.patientName}</span>
+                          {c.patientHistory && (
+                            <span className="text-[9px] bg-teal-50 text-teal-700 border border-teal-200 px-1.5 py-0.2 rounded font-semibold">
+                              History Recorded
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500 font-mono">{c.caseNumber}</div>
                         <div className="text-[10px] text-slate-400">{c.patientAge}y • {c.patientSex}</div>
                       </div>

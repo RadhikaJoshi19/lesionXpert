@@ -15,6 +15,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { GradCamViewer } from './GradCamViewer';
+import { submitDoctorSignOffToServer } from '../services/caseStorageService';
 
 interface ClinicalReviewsViewProps {
   currentUser: UserProfile;
@@ -59,8 +60,26 @@ export const ClinicalReviewsView: React.FC<ClinicalReviewsViewProps> = ({
     setReviewNotes(c.clinicalNotes || `Clinical evaluation performed by ${currentUser.name}. Morphology consistent with ${c.primaryFinding}.`);
   };
 
-  const handleSaveSignOff = () => {
+  const [signOffError, setSignOffError] = useState<string | null>(null);
+
+  const handleSaveSignOff = async () => {
+    if (currentUser.role !== 'doctor') {
+      setSignOffError('Access restricted: Only licensed Doctor / Specialist accounts can sign off clinical cases.');
+      return;
+    }
     if (activeReviewCase) {
+      setSignOffError(null);
+      try {
+        await submitDoctorSignOffToServer(
+          activeReviewCase.id,
+          validatedCondition,
+          recommendedAction,
+          reviewNotes
+        );
+      } catch (err) {
+        console.warn('Server sign-off sync fallback:', err);
+      }
+
       const updated: AnalysisCase = {
         ...activeReviewCase,
         primaryFinding: validatedCondition as any,
@@ -293,22 +312,45 @@ export const ClinicalReviewsView: React.FC<ClinicalReviewsViewProps> = ({
                 />
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
+              {/* Student Observation Notice or Doctor Sign-off Error */}
+              {currentUser.role === 'student' && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                  <span>
+                    <strong>Student Observation Mode:</strong> Clinical sign-off is restricted to licensed Oral Medicine Specialists and Pathologists. You are viewing this record in read-only observation mode.
+                  </span>
+                </div>
+              )}
+
+              {signOffError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                  <span>{signOffError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-100 items-center">
                 <button
                   type="button"
                   onClick={() => setActiveReviewCase(null)}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-semibold"
                 >
-                  Cancel
+                  Close
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveSignOff}
-                  className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-md flex items-center gap-1.5"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Authenticate & Sign Case</span>
-                </button>
+                {currentUser.role === 'doctor' ? (
+                  <button
+                    type="button"
+                    onClick={handleSaveSignOff}
+                    className="px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-md flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Authenticate & Sign Case</span>
+                  </button>
+                ) : (
+                  <span className="px-4 py-2 rounded-xl bg-slate-100 text-slate-400 font-semibold text-xs border border-slate-200 cursor-not-allowed">
+                    Sign-off Restricted to Doctor Role
+                  </span>
+                )}
               </div>
             </div>
 

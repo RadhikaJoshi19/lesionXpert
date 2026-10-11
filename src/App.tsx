@@ -8,6 +8,7 @@ import {
 } from './data/mockData';
 import { initialDatasetSamples, initialTrainedModels } from './data/datasetSamples';
 import { authClient } from './services/authClient';
+import { loadPersistedCases, persistCases } from './services/caseStorageService';
 import { Navigation } from './components/Navigation';
 import { Footer } from './components/Footer';
 import { LandingView } from './components/LandingView';
@@ -33,7 +34,7 @@ export function App() {
   const [urlResetToken, setUrlResetToken] = useState<string | null>(null);
   
   // Data State
-  const [cases, setCases] = useState<AnalysisCase[]>(sampleCases);
+  const [cases, setCases] = useState<AnalysisCase[]>(() => loadPersistedCases());
   const [modules, setModules] = useState<StudyModule[]>(sampleStudyModules);
   const [activeStudyModule, setActiveStudyModule] = useState<StudyModule | null>(null);
   const [activeReportModalCase, setActiveReportModalCase] = useState<AnalysisCase | null>(null);
@@ -42,6 +43,11 @@ export function App() {
   const [dataset, setDataset] = useState<DatasetSample[]>(initialDatasetSamples);
   const [trainedModels, setTrainedModels] = useState<TrainedModel[]>(initialTrainedModels);
   const [activeModel, setActiveModel] = useState<TrainedModel>(initialTrainedModels[0]);
+
+  // Persist cases safely whenever cases change
+  useEffect(() => {
+    persistCases(cases);
+  }, [cases]);
 
   // Check URL params and existing session on mount
   useEffect(() => {
