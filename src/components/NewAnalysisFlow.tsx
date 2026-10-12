@@ -197,11 +197,11 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    const fileList = Array.from(files);
+    const fileList: File[] = Array.from(files);
     let loadedCount = 0;
     const newRecords: CaseImageRecord[] = [];
 
-    fileList.forEach((file, index) => {
+    fileList.forEach((file: File, index: number) => {
       const reader = new FileReader();
       reader.onload = () => {
         newRecords.push({

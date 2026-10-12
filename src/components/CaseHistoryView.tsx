@@ -11,19 +11,22 @@ import {
   AlertTriangle,
   ChevronDown,
   Download,
-  Plus
+  Plus,
+  Trash2
 } from 'lucide-react';
 
 interface CaseHistoryViewProps {
   cases: AnalysisCase[];
   onViewReport: (reportCase: AnalysisCase) => void;
   onNewAnalysis: () => void;
+  onDeleteCase?: (caseId: string) => void;
 }
 
 export const CaseHistoryView: React.FC<CaseHistoryViewProps> = ({
   cases,
   onViewReport,
-  onNewAnalysis
+  onNewAnalysis,
+  onDeleteCase
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSite, setSelectedSite] = useState<string>('All');
@@ -194,13 +197,28 @@ export const CaseHistoryView: React.FC<CaseHistoryViewProps> = ({
                   </td>
 
                   <td className="px-6 py-4 text-right">
-                    <button
-                      onClick={() => onViewReport(c)}
-                      className="px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs transition-colors inline-flex items-center gap-1"
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>Report</span>
-                    </button>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => onViewReport(c)}
+                        className="px-3 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs transition-colors inline-flex items-center gap-1"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Report</span>
+                      </button>
+                      {onDeleteCase && !c.isDemoCase && (
+                        <button
+                          onClick={() => {
+                            if (window.confirm(`Delete clinical record for ${c.caseNumber}? This action removes device-stored image records.`)) {
+                              onDeleteCase(c.id);
+                            }
+                          }}
+                          title="Delete Case Record"
+                          className="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition-colors inline-flex items-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}

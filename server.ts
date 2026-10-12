@@ -240,8 +240,9 @@ export async function fetchRemoteImageSecurely(
             return cb(new Error('Destination IP resolved to restricted network address.'));
           }
         } else if (Array.isArray(address)) {
-          for (const a of address) {
-            if (isPrivateOrRestrictedIp(a.address)) {
+          for (const a of (address as any[])) {
+            const ipStr = typeof a === 'string' ? a : a?.address;
+            if (ipStr && isPrivateOrRestrictedIp(ipStr)) {
               return cb(new Error('Destination IP resolved to restricted network address.'));
             }
           }

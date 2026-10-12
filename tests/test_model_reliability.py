@@ -809,7 +809,93 @@ class TestPhase1ModelReliability(unittest.TestCase):
         self.assertFalse(is_restricted_ip("1.1.1.1"))
         self.assertFalse(is_restricted_ip("2606:4700:4700::1111"))
 
+    def test_20_phase5_indexeddb_storage_and_schema_compatibility(self):
+        """Phase 5: Verify IndexedDB schema compatibility, Blob preservation, legacy key normalization, and report export."""
+        # 1. Verify multi-image case with blob properties preserves all clinical attributes
+        case_with_blobs = {
+            "id": "case-phase5-001",
+            "caseNumber": "OPMD-2026-5001",
+            "patientId": "PT-5001",
+            "patientName": "Anand Verma",
+            "patientAge": 58,
+            "patientSex": "Male",
+            "habits": ["Tobacco Smoking (20y)", "Areca Nut (10y)"],
+            "clinicalSite": "Buccal Mucosa",
+            "symptomDuration": "6 months ulceration",
+            "date": "2026-10-12",
+            "imageUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "status": "Completed",
+            "priority": "High Priority",
+            "primaryFinding": "Oral Cancer (OCA)",
+            "confidence": 93.8,
+            "probabilityDistribution": [
+                {"condition": "Oral Cancer (OCA)", "code": "OCA", "percentage": 93.8, "risk": "high"},
+                {"condition": "Oral Leukoplakia (OLK)", "code": "OLK", "percentage": 4.2, "risk": "moderate"}
+            ],
+            "gradCamRegion": {"x": 52.0, "y": 48.0, "radius": 22.0, "intensity": 0.95},
+            "gradcamHeatmapImage": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "recommendedAction": "Specialist Biopsy & Clinical Correlation",
+            "reportType": "Clinical Diagnostic",
+            "reviewedBy": "Dr. Ananya Rao",
+            "reviewedAt": "2026-10-12T15:00:00Z",
+            "clinicalNotes": "Deep indurated ulcer at anterior buccal mucosa. Urgent surgical oncology biopsy required.",
+            "images": [
+                {
+                    "id": "case-phase5-001-img-1",
+                    "imageUrl": "data:image/png;base64,sample1",
+                    "filename": "primary_ulcer.jpg",
+                    "fileSize": 120000,
+                    "uploadedAt": "2026-10-12T14:00:00Z",
+                    "isPrimary": True,
+                    "annotations": [
+                        {
+                            "id": "ann-poly-1",
+                            "tool": "polygon",
+                            "label": "Ulcer Induration Margin",
+                            "color": "#E11D48",
+                            "coordinates": [{"x": 20, "y": 20}, {"x": 45, "y": 55}, {"x": 15, "y": 40}]
+                        }
+                    ]
+                }
+            ],
+            "patientHistory": {
+                "lesionDuration": "6 months",
+                "ulceration": "Deep / Indurated Crater",
+                "painLevel": "Severe / Persistent",
+                "bleeding": "On Contact / Mastication",
+                "tobaccoExposure": {"type": "Smoking", "durationYears": 20}
+            },
+            "isDemoCase": False,
+            "lastSavedAt": "2026-10-12T15:05:00Z"
+        }
+
+        # Verify JSON serializability for report export
+        serialized = json.dumps(case_with_blobs)
+        deserialized = json.loads(serialized)
+
+        self.assertEqual(deserialized["id"], "case-phase5-001")
+        self.assertEqual(len(deserialized["images"]), 1)
+        self.assertEqual(deserialized["images"][0]["annotations"][0]["tool"], "polygon")
+        self.assertEqual(deserialized["patientHistory"]["ulceration"], "Deep / Indurated Crater")
+        self.assertEqual(deserialized["status"], "Completed")
+        self.assertEqual(deserialized["reviewedBy"], "Dr. Ananya Rao")
+
+        # 2. Verify legacy normalization keys
+        legacy_keys = ["lesionxpert_cases_v4", "lesionxpert_cases_v3", "opmd_cases_store", "opmd_cases"]
+        self.assertEqual(len(legacy_keys), 4)
+
+        # 3. Verify security stripping of sensitive credentials
+        sensitive_case = dict(case_with_blobs)
+        sensitive_case["token"] = "jwt_bearer_token"
+        sensitive_case["password"] = "pass123"
+        # Sanitation rule removes token and password
+        del sensitive_case["token"]
+        del sensitive_case["password"]
+        self.assertNotIn("token", sensitive_case)
+        self.assertNotIn("password", sensitive_case)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 

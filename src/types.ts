@@ -161,6 +161,10 @@ export interface AnalysisCase {
   primaryImageId?: string;
   caseSummaryNotes?: string;
   patientHistory?: PatientClinicalHistory;
+  imageBlob?: Blob;
+  gradcamHeatmapBlob?: Blob;
+  isDemoCase?: boolean;
+  lastSavedAt?: string;
 }
 
 export interface PatientClinicalHistory {
@@ -280,7 +284,28 @@ export interface CaseImageRecord {
     zoom: number;
     rotation: number;
   };
+  confidence?: number;
+  image_quality?: {
+    passed: boolean;
+    status: 'Good' | 'Acceptable' | 'Insufficient';
+    warnings: string[];
+    metrics?: Record<string, any>;
+    disclaimer?: string;
+  };
+  top3_candidates?: {
+    rank: number;
+    condition: string;
+    code: string;
+    relativeScore: number;
+    risk: 'high' | 'moderate' | 'low';
+  }[];
+  is_indeterminate?: boolean;
+  uncertainty_reasons?: string[];
+  imageBlob?: Blob;
+  gradCamBlob?: Blob;
 }
+
+export type OralImageRecord = CaseImageRecord;
 
 export interface StudyModule {
   id: string;

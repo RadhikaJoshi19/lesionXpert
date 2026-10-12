@@ -414,6 +414,19 @@ class AuthDatabaseService {
     this.saveToStorage();
     return user;
   }
+
+  public verifyResetToken(token: string): { valid: boolean; email?: string; reason?: string } {
+    const res = this.validateResetToken(token);
+    return { valid: res.valid, email: res.email, reason: res.error };
+  }
+
+  public async resetPassword(token: string, newPass: string): Promise<{ success: boolean; error?: string }> {
+    return this.resetPasswordWithToken(token, newPass);
+  }
+
+  public updateProfile(userId: string, updates: Partial<DbUserRecord>): DbUserRecord | null {
+    return this.updateUserProfile(userId, updates);
+  }
 }
 
 export const authDb = new AuthDatabaseService();

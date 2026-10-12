@@ -8,7 +8,7 @@ import {
 } from './data/mockData';
 import { initialDatasetSamples, initialTrainedModels } from './data/datasetSamples';
 import { authClient } from './services/authClient';
-import { loadPersistedCases, persistCases } from './services/caseStorageService';
+import { loadPersistedCases, loadPersistedCasesAsync, persistCasesAsync, deleteCaseAsync } from './services/caseStorageService';
 import { Navigation } from './components/Navigation';
 import { Footer } from './components/Footer';
 import { LandingView } from './components/LandingView';
@@ -35,6 +35,8 @@ export function App() {
   
   // Data State
   const [cases, setCases] = useState<AnalysisCase[]>(() => loadPersistedCases());
+  const [isStorageInitialized, setIsStorageInitialized] = useState<boolean>(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [modules, setModules] = useState<StudyModule[]>(sampleStudyModules);
   const [activeStudyModule, setActiveStudyModule] = useState<StudyModule | null>(null);
   const [activeReportModalCase, setActiveReportModalCase] = useState<AnalysisCase | null>(null);
@@ -44,10 +46,43 @@ export function App() {
   const [trainedModels, setTrainedModels] = useState<TrainedModel[]>(initialTrainedModels);
   const [activeModel, setActiveModel] = useState<TrainedModel>(initialTrainedModels[0]);
 
-  // Persist cases safely whenever cases change
+  // Asynchronously initialize IndexedDB, perform migration, and load full cases
   useEffect(() => {
-    persistCases(cases);
-  }, [cases]);
+    let isMounted = true;
+    const initStorage = async () => {
+      try {
+        const { cases: loadedCases, warning } = await loadPersistedCasesAsync();
+        if (isMounted) {
+          if (loadedCases && loadedCases.length > 0) {
+            setCases(loadedCases);
+          }
+          if (warning) {
+            setStorageWarning(warning);
+          }
+          setIsStorageInitialized(true);
+        }
+      } catch (err) {
+        console.warn('[App] Could not initialize async IndexedDB storage:', err);
+        if (isMounted) {
+          setIsStorageInitialized(true);
+        }
+      }
+    };
+    initStorage();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Persist cases safely whenever cases change AFTER initialization (prevents overwrite race condition)
+  useEffect(() => {
+    if (!isStorageInitialized) return;
+    persistCasesAsync(cases).then(res => {
+      if (!res.success && res.error) {
+        console.warn('[App] Case persistence notice:', res.error);
+      }
+    });
+  }, [cases, isStorageInitialized]);
 
   // Check URL params and existing session on mount
   useEffect(() => {
@@ -101,6 +136,16 @@ export function App() {
   // When a review is signed off
   const handleSignOffCase = (updatedCase: AnalysisCase) => {
     setCases(prev => prev.map(c => c.id === updatedCase.id ? updatedCase : c));
+  };
+
+  // Delete case handler
+  const handleDeleteCase = async (caseId: string) => {
+    setCases(prev => prev.filter(c => c.id !== caseId));
+    try {
+      await deleteCaseAsync(caseId);
+    } catch (err) {
+      console.warn('[App] Could not delete case from IndexedDB:', err);
+    }
   };
 
   // Dataset Sample Handlers
@@ -182,13 +227,21 @@ export function App() {
       
       {/* Show Navigation on all authenticated / app screens */}
       {currentView !== 'landing' && currentView !== 'signin' && currentView !== 'signup' && (
-        <Navigation
-          currentView={currentView}
-          onNavigate={(view) => setCurrentView(view)}
-          currentUser={currentUser}
-          onSwitchRole={handleSwitchRole}
-          onSignOut={handleSignOut}
-        />
+        <>
+          <Navigation
+            currentView={currentView}
+            onNavigate={(view) => setCurrentView(view)}
+            currentUser={currentUser}
+            onSwitchRole={handleSwitchRole}
+            onSignOut={handleSignOut}
+          />
+          {storageWarning && (
+            <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-800 flex items-center justify-between">
+              <span>⚠️ {storageWarning}</span>
+              <button onClick={() => setStorageWarning(null)} className="font-bold underline ml-2 hover:text-amber-950">Dismiss</button>
+            </div>
+          )}
+        </>
       )}
 
       {/* Main Viewport Container */}
@@ -288,6 +341,7 @@ export function App() {
             cases={cases}
             onViewReport={(c) => setActiveReportModalCase(c)}
             onNewAnalysis={() => setCurrentView('new_analysis')}
+            onDeleteCase={handleDeleteCase}
           />
         )}
 
