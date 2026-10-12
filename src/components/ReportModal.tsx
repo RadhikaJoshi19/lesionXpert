@@ -342,19 +342,28 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
                   referrerPolicy="no-referrer"
                 />
 
-                {/* AI Grad-CAM Heatmap Overlay */}
-                {showGradCam && reportCase.gradCamRegion && (
-                  <div
-                    className="absolute pointer-events-none rounded-full blur-md opacity-70 transition-opacity"
-                    style={{
-                      left: `${reportCase.gradCamRegion.x}%`,
-                      top: `${reportCase.gradCamRegion.y}%`,
-                      width: `${(reportCase.gradCamRegion.radius || 25) * 2}%`,
-                      height: `${(reportCase.gradCamRegion.radius || 25) * 2}%`,
-                      transform: 'translate(-50%, -50%)',
-                      background: 'radial-gradient(circle, rgba(239, 68, 68, 0.7) 0%, rgba(245, 158, 11, 0.5) 45%, rgba(16, 185, 129, 0.15) 75%, transparent 100%)'
-                    }}
-                  />
+                {/* AI Attention Saliency Overlay (Real 2D Grad-CAM or Peak Centroid) */}
+                {showGradCam && (
+                  (activeImg.prediction?.gradCamHeatmapImage || (activeImg as any).gradCamHeatmapImage || reportCase.gradcamHeatmapImage) ? (
+                    <img
+                      src={activeImg.prediction?.gradCamHeatmapImage || (activeImg as any).gradCamHeatmapImage || reportCase.gradcamHeatmapImage}
+                      alt="Grad-CAM 2D Activation Heatmap"
+                      className="absolute inset-0 w-full h-full object-cover mix-blend-screen opacity-80 pointer-events-none transition-opacity"
+                    />
+                  ) : reportCase.gradCamRegion ? (
+                    <div
+                      className="absolute pointer-events-none rounded-full blur-md opacity-70 transition-opacity"
+                      title="AI Attention Peak Centroid"
+                      style={{
+                        left: `${reportCase.gradCamRegion.x}%`,
+                        top: `${reportCase.gradCamRegion.y}%`,
+                        width: `${(reportCase.gradCamRegion.radius || 25) * 2}%`,
+                        height: `${(reportCase.gradCamRegion.radius || 25) * 2}%`,
+                        transform: 'translate(-50%, -50%)',
+                        background: 'radial-gradient(circle, rgba(239, 68, 68, 0.7) 0%, rgba(245, 158, 11, 0.5) 45%, rgba(16, 185, 129, 0.15) 75%, transparent 100%)'
+                      }}
+                    />
+                  ) : null
                 )}
 
                 {/* Clinician-Drawn Lesion Markings SVG Overlay */}
@@ -465,7 +474,7 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
                     }`}
                   >
                     {showGradCam ? <Eye className="w-3 h-3 text-rose-600" /> : <EyeOff className="w-3 h-3" />}
-                    <span>Grad-CAM Saliency</span>
+                    <span>AI Attention Saliency</span>
                   </button>
                 </div>
               </div>
@@ -482,7 +491,11 @@ export const ReportModal: React.FC<ReportModalProps> = ({ reportCase, currentUse
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-gradient-to-r from-rose-500 to-amber-400 flex-shrink-0"></span>
-                  <span><strong>AI Grad-CAM:</strong> Neural network feature map saliency (convolutional gradient localization).</span>
+                  <span><strong>AI Attention Saliency:</strong> {
+                    (activeImg.prediction?.gradCamHeatmapImage || (activeImg as any).gradCamHeatmapImage || reportCase.gradcamHeatmapImage)
+                      ? 'True 2D Grad-CAM class activation map from convolutional feature gradients.'
+                      : 'AI Attention Peak Centroid — gradient-derived focal point approximate marker (not a pixel-level lesion boundary).'
+                  }</span>
                 </div>
               </div>
 

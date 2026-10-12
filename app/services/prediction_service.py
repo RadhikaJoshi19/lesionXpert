@@ -408,11 +408,12 @@ class PredictionService:
                     "risk": RISK_MAP.get(c, "moderate")
                 })
 
-            # 7. Grad-CAM Spatial Attention
-            from ml.gradcam import generate_gradcam_heatmap
+            # 7. Grad-CAM Spatial Attention & Peak Centroid Localization
+            from ml.gradcam import generate_gradcam_heatmap, generate_gradcam_rgba_overlay
             heatmap, grad_err = generate_gradcam_heatmap(model, arr_batch, pred_index=pred_idx)
 
             gradcam_region = {"x": 50, "y": 50, "radius": 25, "intensity": 0.85}
+            gradcam_heatmap_image = None
             if heatmap is not None and isinstance(heatmap, np.ndarray) and heatmap.size > 0:
                 y_indices, x_indices = np.where(heatmap > 0.5)
                 if len(x_indices) > 0 and len(y_indices) > 0:
@@ -422,6 +423,8 @@ class PredictionService:
                         "radius": 25,
                         "intensity": round(float(np.max(heatmap)), 2)
                     }
+                # Generate true 2D Grad-CAM RGBA overlay for pixel-aligned visualization
+                gradcam_heatmap_image = generate_gradcam_rgba_overlay(heatmap, target_size=(224, 224))
 
             # 8. Determine Displayed Prediction & Clinical Action
             if is_indeterminate:
@@ -460,6 +463,7 @@ class PredictionService:
                 "confidence_margin": round(margin * 100, 2),
                 "image_quality": quality_report,
                 "gradcam_region": gradcam_region,
+                "gradcam_heatmap_image": gradcam_heatmap_image,
                 "recommended_action": rec_action,
                 "gradcam_status": "generated" if heatmap is not None else (grad_err or "AI attention visualization unavailable for the current model."),
                 "score_disclaimer": SCORE_CALIBRATION_DISCLAIMER

@@ -133,6 +133,7 @@ export interface AnalysisCase {
     radius: number; // %
     intensity: number;
   };
+  gradcamHeatmapImage?: string;
   clinicalNotes?: string;
   reviewedBy?: string;
   reviewedAt?: string;
@@ -252,6 +253,7 @@ export interface CaseImageRecord {
       radius: number;
       intensity: number;
     };
+    gradCamHeatmapImage?: string;
     recommendedAction?: AnalysisCase['recommendedAction'];
     clinicalExplanation?: string;
     isIndeterminate?: boolean;

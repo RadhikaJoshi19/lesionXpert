@@ -59,6 +59,7 @@ export function normalizeCaseRecord(raw: any, fallbackIndex = 0): AnalysisCase {
     confidence: typeof raw.confidence === 'number' ? raw.confidence : 80.0,
     probabilityDistribution,
     gradCamRegion: raw.gradCamRegion || { x: 50, y: 50, radius: 25, intensity: 0.8 },
+    gradcamHeatmapImage: raw.gradcamHeatmapImage,
     recommendedAction: raw.recommendedAction || 'Biopsy Recommended',
     reportType: raw.reportType || 'Clinical Diagnostic',
     clinicalNotes: raw.clinicalNotes,

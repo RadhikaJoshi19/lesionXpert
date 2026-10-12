@@ -264,6 +264,7 @@ export const ClinicalReviewsView: React.FC<ClinicalReviewsViewProps> = ({
                 <GradCamViewer
                   imageUrl={activeReviewCase.imageUrl}
                   gradCamRegion={activeReviewCase.gradCamRegion}
+                  gradCamHeatmapImage={activeReviewCase.gradcamHeatmapImage}
                   findingName={activeReviewCase.primaryFinding}
                   confidence={activeReviewCase.confidence}
                 />

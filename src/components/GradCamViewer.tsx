@@ -9,6 +9,7 @@ interface GradCamViewerProps {
     radius: number;
     intensity: number;
   };
+  gradCamHeatmapImage?: string;
   findingName?: string;
   confidence?: number;
 }
@@ -16,6 +17,7 @@ interface GradCamViewerProps {
 export const GradCamViewer: React.FC<GradCamViewerProps> = ({
   imageUrl,
   gradCamRegion = { x: 50, y: 50, radius: 28, intensity: 0.9 },
+  gradCamHeatmapImage,
   findingName = 'Oral Leukoplakia (OLK)',
   confidence = 94.2
 }) => {
@@ -43,10 +45,10 @@ export const GradCamViewer: React.FC<GradCamViewerProps> = ({
           <span className="w-2.5 h-2.5 rounded-full bg-teal-400 animate-pulse"></span>
           <span className="font-semibold text-slate-200 text-xs sm:text-sm tracking-wide flex items-center gap-1.5">
             <Layers className="w-4 h-4 text-teal-400" />
-            Grad-CAM Saliency Activation Map
+            AI Attention Saliency & Focal Analysis
           </span>
           <span className="px-2 py-0.5 rounded text-[11px] bg-teal-900/60 text-teal-300 font-mono border border-teal-700/50">
-            ResNet-50 v2 Layer 4
+            ResNet-50 v1 Layer 4 (Grad-CAM)
           </span>
         </div>
 
@@ -85,27 +87,37 @@ export const GradCamViewer: React.FC<GradCamViewerProps> = ({
             referrerPolicy="no-referrer"
           />
 
-          {/* Grad-CAM Heatmap Simulation Overlay */}
+          {/* AI Attention Saliency Overlay (2D Grad-CAM or Centroid Focus) */}
           {showHeatmap && activeTab !== 'original' && (
             <div 
               className="absolute inset-0 pointer-events-none mix-blend-screen transition-opacity duration-150"
               style={{ opacity: opacity / 100 }}
             >
-              {/* Radial Heatmap Gradient centered on the lesion focus */}
-              <div 
-                className="absolute w-full h-full"
-                style={{
-                  background: colorMap === 'jet'
-                    ? `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(239, 68, 68, 0.95) 0%, rgba(249, 115, 22, 0.85) 30%, rgba(234, 179, 8, 0.65) 55%, rgba(16, 185, 129, 0.35) 75%, rgba(6, 182, 212, 0.1) 90%, transparent 100%)`
-                    : colorMap === 'inferno'
-                    ? `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(252, 211, 77, 0.95) 0%, rgba(239, 68, 68, 0.85) 35%, rgba(147, 51, 234, 0.6) 65%, rgba(59, 130, 246, 0.2) 85%, transparent 100%)`
-                    : `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(6, 182, 212, 0.95) 0%, rgba(14, 165, 233, 0.75) 40%, rgba(99, 102, 241, 0.4) 70%, transparent 100%)`
-                }}
-              />
+              {gradCamHeatmapImage ? (
+                /* True 2D Grad-CAM Class Activation Map */
+                <img
+                  src={gradCamHeatmapImage}
+                  alt="Grad-CAM 2D Activation Heatmap"
+                  className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                />
+              ) : (
+                /* Radial Heatmap Gradient centered on the lesion focus (Approximate Peak Centroid) */
+                <div 
+                  className="absolute w-full h-full"
+                  style={{
+                    background: colorMap === 'jet'
+                      ? `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(239, 68, 68, 0.95) 0%, rgba(249, 115, 22, 0.85) 30%, rgba(234, 179, 8, 0.65) 55%, rgba(16, 185, 129, 0.35) 75%, rgba(6, 182, 212, 0.1) 90%, transparent 100%)`
+                      : colorMap === 'inferno'
+                      ? `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(252, 211, 77, 0.95) 0%, rgba(239, 68, 68, 0.85) 35%, rgba(147, 51, 234, 0.6) 65%, rgba(59, 130, 246, 0.2) 85%, transparent 100%)`
+                      : `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(6, 182, 212, 0.95) 0%, rgba(14, 165, 233, 0.75) 40%, rgba(99, 102, 241, 0.4) 70%, transparent 100%)`
+                  }}
+                />
+              )}
 
-              {/* Lesion Focus Bounding Ring */}
+              {/* Lesion Focus Bounding Ring (Peak Centroid) */}
               <div 
                 className="absolute rounded-full border-2 border-dashed border-white/80 shadow-[0_0_15px_rgba(255,255,255,0.6)] animate-pulse pointer-events-none"
+                title="AI Attention Peak Centroid"
                 style={{
                   left: `${gradCamRegion.x - gradCamRegion.radius / 1.5}%`,
                   top: `${gradCamRegion.y - gradCamRegion.radius / 1.5}%`,
@@ -123,7 +135,7 @@ export const GradCamViewer: React.FC<GradCamViewerProps> = ({
                 }}
               >
                 <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                <span>Peak Attention ({confidence}%)</span>
+                <span>Peak Attention Centroid ({confidence}%)</span>
               </div>
             </div>
           )}
@@ -209,6 +221,16 @@ export const GradCamViewer: React.FC<GradCamViewerProps> = ({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Clinical Attention Explanation Banner */}
+      <div className="px-4 py-2 bg-slate-950/90 border-t border-slate-800 text-[11px] text-slate-400 flex items-center gap-2">
+        <Info className="w-3.5 h-3.5 text-teal-400 flex-shrink-0" />
+        <span>
+          {gradCamHeatmapImage
+            ? "True 2D Grad-CAM convolutional class activation map overlaid directly on intraoral photograph."
+            : "AI Attention Peak Centroid: Approximate focal ring indicates gradient-derived peak activation point, not definitive lesion boundaries."}
+        </span>
       </div>
     </div>
   );

@@ -32,6 +32,7 @@ interface LesionAnnotatorCanvasProps {
     radius: number;
     intensity: number;
   };
+  gradCamHeatmapImage?: string;
   showGradCam?: boolean;
   gradCamOpacity?: number;
   readOnly?: boolean;
@@ -53,6 +54,7 @@ export const LesionAnnotatorCanvas: React.FC<LesionAnnotatorCanvasProps> = ({
   annotations,
   onAnnotationsChange,
   gradCamRegion,
+  gradCamHeatmapImage,
   showGradCam = false,
   gradCamOpacity = 70,
   readOnly = false,
@@ -319,8 +321,8 @@ export const LesionAnnotatorCanvas: React.FC<LesionAnnotatorCanvasProps> = ({
             <span>Clinician Marks ({annotations.length})</span>
           </button>
 
-          {/* AI Grad-CAM Toggle */}
-          {gradCamRegion && (
+          {/* AI Attention Toggle */}
+          {(gradCamHeatmapImage || gradCamRegion) && (
             <button
               type="button"
               onClick={() => setInternalShowGradCam(!internalShowGradCam)}
@@ -331,7 +333,7 @@ export const LesionAnnotatorCanvas: React.FC<LesionAnnotatorCanvasProps> = ({
               }`}
             >
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>AI Heatmap</span>
+              <span>AI Attention</span>
             </button>
           )}
 
@@ -402,31 +404,41 @@ export const LesionAnnotatorCanvas: React.FC<LesionAnnotatorCanvasProps> = ({
           referrerPolicy="no-referrer"
         />
 
-        {/* ================= LAYER 1: AI GRAD-CAM SALIENCY OVERLAY ================= */}
-        {internalShowGradCam && gradCamRegion && (
+        {/* ================= LAYER 1: AI ATTENTION SALIENCY OVERLAY ================= */}
+        {internalShowGradCam && (gradCamHeatmapImage || gradCamRegion) && (
           <div 
             className="absolute inset-0 pointer-events-none mix-blend-screen transition-opacity duration-200"
             style={{ opacity: gradCamOpacity / 100 }}
           >
-            {/* Diffuse Warm Radial Heatmap */}
-            <div 
-              className="absolute w-full h-full"
-              style={{
-                background: `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(239, 68, 68, 0.95) 0%, rgba(249, 115, 22, 0.85) 30%, rgba(234, 179, 8, 0.65) 55%, rgba(16, 185, 129, 0.35) 75%, rgba(6, 182, 212, 0.1) 90%, transparent 100%)`
-              }}
-            />
+            {gradCamHeatmapImage ? (
+              <img
+                src={gradCamHeatmapImage}
+                alt="Grad-CAM 2D Heatmap"
+                className="w-full h-full object-contain pointer-events-none"
+              />
+            ) : gradCamRegion ? (
+              /* Diffuse Warm Radial Heatmap (Approximate Peak Centroid) */
+              <div 
+                className="absolute w-full h-full"
+                style={{
+                  background: `radial-gradient(circle ${gradCamRegion.radius}% at ${gradCamRegion.x}% ${gradCamRegion.y}%, rgba(239, 68, 68, 0.95) 0%, rgba(249, 115, 22, 0.85) 30%, rgba(234, 179, 8, 0.65) 55%, rgba(16, 185, 129, 0.35) 75%, rgba(6, 182, 212, 0.1) 90%, transparent 100%)`
+                }}
+              />
+            ) : null}
 
             {/* AI Attention Badge */}
-            <div 
-              className="absolute transform -translate-x-1/2 -translate-y-full bg-slate-950/90 text-amber-300 text-[10px] px-2 py-0.5 rounded border border-amber-500/60 shadow-lg pointer-events-none whitespace-nowrap flex items-center gap-1"
-              style={{
-                left: `${gradCamRegion.x}%`,
-                top: `${Math.max(4, gradCamRegion.y - gradCamRegion.radius / 1.5)}%`
-              }}
-            >
-              <Sparkles className="w-2.5 h-2.5 text-amber-400" />
-              <span>AI Heatmap Saliency</span>
-            </div>
+            {gradCamRegion && (
+              <div 
+                className="absolute transform -translate-x-1/2 -translate-y-full bg-slate-950/90 text-amber-300 text-[10px] px-2 py-0.5 rounded border border-amber-500/60 shadow-lg pointer-events-none whitespace-nowrap flex items-center gap-1"
+                style={{
+                  left: `${gradCamRegion.x}%`,
+                  top: `${Math.max(4, gradCamRegion.y - gradCamRegion.radius / 1.5)}%`
+                }}
+              >
+                <Sparkles className="w-2.5 h-2.5 text-amber-400" />
+                <span>AI Attention Peak Centroid</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -586,10 +598,10 @@ export const LesionAnnotatorCanvas: React.FC<LesionAnnotatorCanvasProps> = ({
             <span className="w-2 h-2 rounded-full bg-cyan-400"></span>
             <span>Clinician Marks: Vector outlines</span>
           </div>
-          {gradCamRegion && (
+          {(gradCamHeatmapImage || gradCamRegion) && (
             <div className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-              <span>AI Heatmap: Saliency map</span>
+              <span>AI Attention: Saliency map</span>
             </div>
           )}
         </div>

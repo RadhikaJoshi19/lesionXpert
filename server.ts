@@ -1,3 +1,7 @@
+import http from 'http';
+import https from 'https';
+import dns from 'dns';
+import net from 'net';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -18,6 +22,308 @@ const __dirname = path.dirname(__filename);
 export interface AuthenticatedRequest extends Request {
   user?: DbUserRecord;
   sessionToken?: string;
+}
+
+/**
+ * Maximum permitted size for external image downloads (15 MB).
+ */
+const MAX_REMOTE_IMAGE_SIZE = 15 * 1024 * 1024;
+
+/**
+ * Socket connect & response timeout (10 seconds).
+ */
+const REMOTE_FETCH_TIMEOUT_MS = 10000;
+
+/**
+ * Maximum number of HTTP redirects permitted before rejection.
+ */
+const MAX_REDIRECTS = 3;
+
+/**
+ * Robustly determines whether an IPv4 or IPv6 address is private, loopback,
+ * link-local, unspecified, multicast, or otherwise restricted from public access.
+ */
+export function isPrivateOrRestrictedIp(rawIp: string): boolean {
+  if (!rawIp) return true;
+  let ip = rawIp.trim().toLowerCase();
+  if (ip.startsWith('[') && ip.endsWith(']')) {
+    ip = ip.slice(1, -1);
+  }
+
+  // Handle IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1, ::ffff:7f00:1, 0:0:0:0:0:ffff:10.0.0.1)
+  if (ip.startsWith('::ffff:') || ip.startsWith('0:0:0:0:0:ffff:')) {
+    const rest = ip.replace(/^(::ffff:|0:0:0:0:0:ffff:)/i, '');
+    if (net.isIPv4(rest)) {
+      return isPrivateOrRestrictedIp(rest);
+    }
+    const parts = rest.split(':');
+    if (parts.length === 2) {
+      const h1 = parseInt(parts[0], 16);
+      const h2 = parseInt(parts[1], 16);
+      if (!isNaN(h1) && !isNaN(h2)) {
+        const o1 = (h1 >> 8) & 0xff;
+        const o2 = h1 & 0xff;
+        const o3 = (h2 >> 8) & 0xff;
+        const o4 = h2 & 0xff;
+        return isPrivateOrRestrictedIp(`${o1}.${o2}.${o3}.${o4}`);
+      }
+    }
+    return true; // malformed IPv4-mapped address
+  }
+
+  const ver = net.isIP(ip);
+  if (ver === 4) {
+    const octets = ip.split('.').map(Number);
+    if (octets.length !== 4 || octets.some(o => isNaN(o) || o < 0 || o > 255)) {
+      return true;
+    }
+    const [o1, o2, o3, o4] = octets;
+
+    // 0.0.0.0/8 (Current network / unspecified)
+    if (o1 === 0) return true;
+    // 10.0.0.0/8 (RFC 1918 Private Class A)
+    if (o1 === 10) return true;
+    // 100.64.0.0/10 (Carrier-Grade NAT / Shared address space)
+    if (o1 === 100 && o2 >= 64 && o2 <= 127) return true;
+    // 127.0.0.0/8 (Loopback)
+    if (o1 === 127) return true;
+    // 169.254.0.0/16 (Link-Local / AWS cloud metadata)
+    if (o1 === 169 && o2 === 254) return true;
+    // 172.16.0.0/12 (RFC 1918 Private Class B: 172.16.0.0 - 172.31.255.255)
+    if (o1 === 172 && o2 >= 16 && o2 <= 31) return true;
+    // 192.0.0.0/24 (IETF Protocol Assignments)
+    if (o1 === 192 && o2 === 0 && o3 === 0) return true;
+    // 192.0.2.0/24 (TEST-NET-1)
+    if (o1 === 192 && o2 === 0 && o3 === 2) return true;
+    // 192.88.99.0/24 (6to4 Relay)
+    if (o1 === 192 && o2 === 88 && o3 === 99) return true;
+    // 192.168.0.0/16 (RFC 1918 Private Class C)
+    if (o1 === 192 && o2 === 168) return true;
+    // 198.18.0.0/15 (Benchmarking)
+    if (o1 === 198 && (o2 === 18 || o2 === 19)) return true;
+    // 198.51.100.0/24 (TEST-NET-2)
+    if (o1 === 198 && o2 === 51 && o3 === 100) return true;
+    // 203.0.113.0/24 (TEST-NET-3)
+    if (o1 === 203 && o2 === 0 && o3 === 113) return true;
+    // 224.0.0.0/4 (Multicast: 224.0.0.0 - 239.255.255.255)
+    if (o1 >= 224 && o1 <= 239) return true;
+    // 240.0.0.0/4 (Reserved / Future use / Limited broadcast)
+    if (o1 >= 240) return true;
+
+    return false;
+  } else if (ver === 6) {
+    // Unspecified (::) & Loopback (::1)
+    if (ip === '::' || ip === '::1') return true;
+    // Unique Local Addresses (fc00::/7 -> fc or fd)
+    if (ip.startsWith('fc') || ip.startsWith('fd')) return true;
+    // Link-Local Unicast (fe80::/10 -> fe8, fe9, fea, feb)
+    if (ip.startsWith('fe8') || ip.startsWith('fe9') || ip.startsWith('fea') || ip.startsWith('feb')) return true;
+    // Multicast (ff00::/8)
+    if (ip.startsWith('ff')) return true;
+    // IPv4/IPv6 translation (64:ff9b::/96)
+    if (ip.startsWith('64:ff9b::')) {
+      const rest = ip.slice(9);
+      if (net.isIPv4(rest)) return isPrivateOrRestrictedIp(rest);
+    }
+    // Documentation prefix (2001:db8::/32)
+    if (ip.startsWith('2001:db8:')) return true;
+    // Discard prefix (100::/64)
+    if (ip.startsWith('100::')) return true;
+
+    return false;
+  }
+
+  // Any non-standard or unparseable address format is rejected
+  return true;
+}
+
+/**
+ * Validates whether a target hostname is permitted for outbound fetch requests.
+ */
+export function isRestrictedHostname(host: string): boolean {
+  if (!host) return true;
+  const h = host.toLowerCase().trim();
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.corp') ||
+    h.endsWith('.home.arpa')
+  ) {
+    return true;
+  }
+  const cleanHost = h.replace(/^\[|\]$/g, '');
+  if (net.isIP(cleanHost)) {
+    return isPrivateOrRestrictedIp(cleanHost);
+  }
+  return false;
+}
+
+/**
+ * Safely fetches a remote image URL with comprehensive SSRF protection,
+ * complete private IP blocking (IPv4 & IPv6), DNS rebinding protection,
+ * manual redirect verification, request timeouts, and maximum payload size limits.
+ */
+export async function fetchRemoteImageSecurely(
+  urlString: string,
+  hops = 0
+): Promise<{ buffer: Buffer; contentType: string }> {
+  if (hops > MAX_REDIRECTS) {
+    throw new Error('Too many HTTP redirects.');
+  }
+
+  // 1. Strict URL syntax and protocol validation
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(urlString);
+  } catch {
+    throw new Error('Invalid URL format.');
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('Unsupported URL protocol. Only HTTP and HTTPS are permitted.');
+  }
+
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new Error('URL user credentials are not permitted.');
+  }
+
+  const hostname = parsedUrl.hostname.toLowerCase();
+  if (!hostname || isRestrictedHostname(hostname)) {
+    throw new Error('Access to private or restricted network destinations is not permitted.');
+  }
+
+  // 2. DNS resolution check (resolve all addresses and verify none are private)
+  const cleanHost = hostname.replace(/^\[|\]$/g, '');
+  const isDirectIp = Boolean(net.isIP(cleanHost));
+  let resolvedAddresses: { address: string; family: number }[] = [];
+
+  if (isDirectIp) {
+    if (isPrivateOrRestrictedIp(cleanHost)) {
+      throw new Error('Access to private or restricted network destinations is not permitted.');
+    }
+    resolvedAddresses = [{ address: cleanHost, family: net.isIP(cleanHost) }];
+  } else {
+    try {
+      resolvedAddresses = await dns.promises.lookup(hostname, { all: true });
+    } catch {
+      throw new Error('Unable to resolve domain name.');
+    }
+
+    if (!resolvedAddresses || resolvedAddresses.length === 0) {
+      throw new Error('No DNS records found for host.');
+    }
+
+    for (const addr of resolvedAddresses) {
+      if (isPrivateOrRestrictedIp(addr.address)) {
+        throw new Error('Access to private or restricted network destinations is not permitted.');
+      }
+    }
+  }
+
+  // 3. Perform HTTP request with custom socket lookup guard and timeout
+  return new Promise((resolve, reject) => {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const client = isHttps ? https : http;
+
+    // Secure socket lookup callback to prevent DNS rebinding TOCTOU at connection time
+    const secureLookup = (
+      lookupHost: string,
+      lookupOptions: any,
+      cb: (err: Error | null, address?: string | any[], family?: number) => void
+    ) => {
+      dns.lookup(lookupHost, lookupOptions, (err, address, family) => {
+        if (err) return cb(err);
+        if (typeof address === 'string') {
+          if (isPrivateOrRestrictedIp(address)) {
+            return cb(new Error('Destination IP resolved to restricted network address.'));
+          }
+        } else if (Array.isArray(address)) {
+          for (const a of address) {
+            if (isPrivateOrRestrictedIp(a.address)) {
+              return cb(new Error('Destination IP resolved to restricted network address.'));
+            }
+          }
+        }
+        cb(null, address, family);
+      });
+    };
+
+    const req = client.request(
+      parsedUrl,
+      {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'LesionXpert-AI-Clinical-Agent/1.0',
+          'Accept': 'image/jpeg,image/png,image/webp,image/*;q=0.8'
+        },
+        lookup: secureLookup,
+        timeout: REMOTE_FETCH_TIMEOUT_MS
+      },
+      async (res) => {
+        // Handle Redirects manually to validate redirect target
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          res.resume(); // consume stream
+          try {
+            const redirectUrl = new URL(res.headers.location, parsedUrl).toString();
+            const result = await fetchRemoteImageSecurely(redirectUrl, hops + 1);
+            return resolve(result);
+          } catch (redErr) {
+            return reject(redErr);
+          }
+        }
+
+        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          return reject(new Error(`Remote server responded with HTTP status ${res.statusCode || 'unknown'}.`));
+        }
+
+        const contentType = (res.headers['content-type'] || 'image/jpeg').toLowerCase();
+        const contentLength = parseInt(res.headers['content-length'] || '0', 10);
+        if (contentLength > MAX_REMOTE_IMAGE_SIZE) {
+          res.destroy();
+          return reject(new Error('Remote image exceeds maximum allowed payload size.'));
+        }
+
+        const chunks: Buffer[] = [];
+        let totalSize = 0;
+
+        res.on('data', (chunk: Buffer) => {
+          totalSize += chunk.length;
+          if (totalSize > MAX_REMOTE_IMAGE_SIZE) {
+            res.destroy();
+            return reject(new Error('Remote image stream exceeded maximum allowed payload size.'));
+          }
+          chunks.push(chunk);
+        });
+
+        res.on('end', () => {
+          const buffer = Buffer.concat(chunks);
+          resolve({ buffer, contentType });
+        });
+
+        res.on('error', (streamErr) => {
+          reject(streamErr);
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error('Connection timed out while fetching remote image.'));
+    });
+
+    req.on('error', (err) => {
+      reject(err);
+    });
+
+    req.end();
+  });
 }
 
 async function startServer() {
@@ -722,21 +1028,15 @@ async function startServer() {
         const base64Data = imageUrl.replace(/^data:image\/\w+;base64,/, '');
         fs.writeFileSync(tempImgPath, Buffer.from(base64Data, 'base64'));
       } else if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-        // Prevent SSRF to loopback / local IP space
+        // Robust SSRF Protection & Safe Image Fetching
         try {
-          const parsedUrl = new URL(imageUrl);
-          const host = parsedUrl.hostname.toLowerCase();
-          if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host.startsWith('192.168.') || host.startsWith('10.') || host === '169.254.169.254') {
-            return res.status(400).json({ success: false, error: 'Access to private network hosts is restricted.' });
-          }
-          const fetchRes = await fetch(imageUrl);
-          if (!fetchRes.ok) {
-            return res.status(400).json({ success: false, error: `Could not fetch remote image (HTTP ${fetchRes.status}).` });
-          }
-          const buffer = Buffer.from(await fetchRes.arrayBuffer());
+          const { buffer } = await fetchRemoteImageSecurely(imageUrl);
           fs.writeFileSync(tempImgPath, buffer);
         } catch (fetchErr: any) {
-          return res.status(400).json({ success: false, error: `Failed to fetch external image: ${fetchErr?.message || 'Network error'}` });
+          return res.status(400).json({
+            success: false,
+            error: 'Access denied: Target URL is not an allowed public image resource.'
+          });
         }
       } else {
         // Validate local file path against path traversal and verify extension
@@ -902,10 +1202,7 @@ async function startServer() {
         }
       } else if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
         try {
-          const fetchRes = await fetch(imageUrl);
-          const arrayBuffer = await fetchRes.arrayBuffer();
-          const buffer = Buffer.from(arrayBuffer);
-          const contentType = fetchRes.headers.get('content-type') || 'image/jpeg';
+          const { buffer, contentType } = await fetchRemoteImageSecurely(imageUrl);
           imagePart = {
             inlineData: {
               mimeType: contentType,
@@ -913,7 +1210,7 @@ async function startServer() {
             }
           };
         } catch (fetchErr) {
-          console.warn('Could not fetch external image for Gemini, delegating:', fetchErr);
+          console.warn('Could not fetch external image securely:', fetchErr);
         }
       }
 

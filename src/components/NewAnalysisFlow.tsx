@@ -299,6 +299,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
           confidence: newPrim.prediction!.confidence,
           probabilityDistribution: newPrim.prediction!.probabilityDistribution,
           gradCamRegion: newPrim.prediction!.gradCamRegion,
+          gradcamHeatmapImage: newPrim.prediction!.gradCamHeatmapImage,
           top3Candidates: newPrim.prediction!.top3Candidates,
           isIndeterminate: newPrim.prediction!.isIndeterminate,
           uncertaintyReasons: newPrim.prediction!.uncertaintyReasons,
@@ -420,6 +421,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
             modelUsed: activeModel?.name || 'ResNet-50',
             probabilityDistribution: primaryPred.probabilityDistribution,
             gradCamRegion: primaryPred.gradCamRegion,
+            gradcamHeatmapImage: primaryPred.gradCamHeatmapImage,
             recommendedAction: primaryPred.recommendedAction,
             clinicalNotes: primaryPred.clinicalExplanation,
             reportType: currentUser.role === 'doctor' ? 'Clinical Diagnostic' : 'Educational Case',
@@ -1518,6 +1520,7 @@ export const NewAnalysisFlow: React.FC<NewAnalysisFlowProps> = ({
                   annotations={activeImage.annotations}
                   onAnnotationsChange={(newAnns) => handleUpdateAnnotations(activeImage.id, newAnns)}
                   gradCamRegion={activeImage.prediction?.gradCamRegion}
+                  gradCamHeatmapImage={activeImage.prediction?.gradCamHeatmapImage}
                   showGradCam={true}
                   activeImageFilename={activeImage.filename}
                 />

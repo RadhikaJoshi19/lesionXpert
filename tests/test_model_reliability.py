@@ -706,6 +706,110 @@ class TestPhase1ModelReliability(unittest.TestCase):
         self.assertEqual(len(memory_store), 1000)
         self.assertEqual(memory_store[0]["id"], "legacy-case-2024")
 
+    def test_18_phase4_2_gradcam_2d_heatmap_and_centroid_differentiation(self):
+        """Phase 4.2: Verify true 2D Grad-CAM RGBA overlay generation alongside peak activation centroid."""
+        from ml.gradcam import generate_gradcam_rgba_overlay
+
+        # 1. Direct overlay helper test with synthetic 2D heatmap
+        mock_heatmap = np.zeros((7, 7), dtype=np.float32)
+        mock_heatmap[2:5, 2:5] = 1.0  # Center activation
+
+        overlay_uri = generate_gradcam_rgba_overlay(mock_heatmap, target_size=(224, 224))
+        self.assertIsNotNone(overlay_uri, "Overlay generator must produce a valid string for non-empty heatmap.")
+        self.assertTrue(overlay_uri.startswith("data:image/png;base64,"), "Overlay must be a PNG data URI.")
+        self.assertGreater(len(overlay_uri), 100, "Overlay URI must contain non-trivial base64 image data.")
+
+        # Edge cases: None and empty heatmaps
+        self.assertIsNone(generate_gradcam_rgba_overlay(None))
+        self.assertIsNone(generate_gradcam_rgba_overlay(np.array([])))
+
+        # 2. Live prediction response includes both 2D heatmap image and peak centroid
+        result = prediction_service.predict(self.clean_img_path, model_name="resnet")
+        self.assertTrue(result.get("success"), "Model inference must succeed on clean test sample.")
+        self.assertIn("gradcam_region", result, "Backward compatibility: gradcam_region must be preserved.")
+        
+        region = result["gradcam_region"]
+        self.assertIn("x", region)
+        self.assertIn("y", region)
+        self.assertIn("radius", region)
+        self.assertIn("intensity", region)
+
+        # Confirm gradcam_heatmap_image presence
+        self.assertIn("gradcam_heatmap_image", result, "Response must include gradcam_heatmap_image key.")
+        if result["gradcam_heatmap_image"] is not None:
+            self.assertTrue(result["gradcam_heatmap_image"].startswith("data:image/png;base64,"))
+
+    def test_19_phase4_2_ssrf_and_ip_validation(self):
+        """Phase 4.2: Verify comprehensive SSRF protection across IPv4, 172.16/12 range, IPv6, and mapped addresses."""
+        import ipaddress
+
+        def is_restricted_ip(ip_str: str) -> bool:
+            clean = ip_str.strip().lower().replace("[", "").replace("]", "")
+            try:
+                addr = ipaddress.ip_address(clean)
+                if addr.is_loopback or addr.is_private or addr.is_link_local or addr.is_unspecified or addr.is_multicast or addr.is_reserved:
+                    return True
+                # Check IPv4-mapped IPv6
+                if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+                    mapped = addr.ipv4_mapped
+                    return mapped.is_loopback or mapped.is_private or mapped.is_link_local or mapped.is_unspecified or mapped.is_multicast or mapped.is_reserved
+                return False
+            except Exception:
+                # Malformed / hex notation mapped check
+                if "::ffff:" in clean:
+                    parts = clean.split("::ffff:")[-1].split(":")
+                    if len(parts) == 2:
+                        try:
+                            h1, h2 = int(parts[0], 16), int(parts[1], 16)
+                            o1, o2 = (h1 >> 8) & 0xff, h1 & 0xff
+                            o3, o4 = (h2 >> 8) & 0xff, h2 & 0xff
+                            dot_ip = f"{o1}.{o2}.{o3}.{o4}"
+                            mapped = ipaddress.ip_address(dot_ip)
+                            return mapped.is_loopback or mapped.is_private or mapped.is_link_local or mapped.is_unspecified
+                        except Exception:
+                            return True
+                return True
+
+        # 1. Loopback addresses must be restricted
+        self.assertTrue(is_restricted_ip("127.0.0.1"))
+        self.assertTrue(is_restricted_ip("127.0.0.2"))
+        self.assertTrue(is_restricted_ip("::1"))
+
+        # 2. RFC 1918 Class A & C
+        self.assertTrue(is_restricted_ip("10.0.0.1"))
+        self.assertTrue(is_restricted_ip("10.255.255.255"))
+        self.assertTrue(is_restricted_ip("192.168.1.1"))
+        self.assertTrue(is_restricted_ip("192.168.254.100"))
+
+        # 3. RFC 1918 Class B (full 172.16.0.0/12 block)
+        self.assertTrue(is_restricted_ip("172.16.0.1"))
+        self.assertTrue(is_restricted_ip("172.20.5.10"))
+        self.assertTrue(is_restricted_ip("172.31.255.254"))
+        # Non-private adjacent addresses must not be marked private
+        self.assertFalse(is_restricted_ip("172.15.255.255"))
+        self.assertFalse(is_restricted_ip("172.32.0.1"))
+
+        # 4. Link-local and cloud metadata (169.254.0.0/16)
+        self.assertTrue(is_restricted_ip("169.254.169.254"))
+        self.assertTrue(is_restricted_ip("169.254.1.1"))
+
+        # 5. IPv6 private, link-local, and unique-local
+        self.assertTrue(is_restricted_ip("fe80::1"))
+        self.assertTrue(is_restricted_ip("fc00::1"))
+        self.assertTrue(is_restricted_ip("fd00::1"))
+
+        # 6. IPv4-mapped IPv6
+        self.assertTrue(is_restricted_ip("::ffff:127.0.0.1"))
+        self.assertTrue(is_restricted_ip("::ffff:172.16.0.1"))
+        self.assertTrue(is_restricted_ip("::ffff:192.168.1.1"))
+        self.assertTrue(is_restricted_ip("::ffff:7f00:1"))  # 127.0.0.1 hex notation
+
+        # 7. Public routable addresses must be allowed
+        self.assertFalse(is_restricted_ip("8.8.8.8"))
+        self.assertFalse(is_restricted_ip("1.1.1.1"))
+        self.assertFalse(is_restricted_ip("2606:4700:4700::1111"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

@@ -137,3 +137,43 @@ def overlay_gradcam_on_image(
     # Superimpose
     superimposed = (alpha * jet_color + (1 - alpha) * orig_img_rgb).astype(np.uint8)
     return superimposed
+
+def generate_gradcam_rgba_overlay(
+    heatmap: np.ndarray,
+    target_size: Tuple[int, int] = (224, 224),
+    alpha_max: int = 190
+) -> Optional[str]:
+    """
+    Renders raw 2D Grad-CAM class activation map into an RGBA PNG data URI.
+    Smoothly upsamples using cubic interpolation and maps intensities using the Jet colormap.
+    Low-activation pixels are transparent, allowing clean alignment over clinical photos.
+    """
+    import cv2
+    import base64
+    try:
+        if heatmap is None or not isinstance(heatmap, np.ndarray) or heatmap.size == 0:
+            return None
+
+        # Cubic interpolation upsampling to target canvas size
+        resized = cv2.resize(heatmap, target_size, interpolation=cv2.INTER_CUBIC)
+        resized = np.clip(resized, 0.0, 1.0)
+
+        # Apply standard Jet colormap
+        jet_bgr = cv2.applyColorMap(np.uint8(255 * resized), cv2.COLORMAP_JET)
+        jet_rgb = cv2.cvtColor(jet_bgr, cv2.COLOR_BGR2RGB)
+
+        # Soft non-linear alpha threshold: transparent below 0.05, scaling up to alpha_max
+        alpha = np.uint8(np.where(resized > 0.05, np.clip(resized * alpha_max, 40, alpha_max), 0))
+        rgba = np.dstack([jet_rgb, alpha])
+
+        bgra = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
+        success, buf = cv2.imencode('.png', bgra)
+        if not success:
+            return None
+
+        b64 = base64.b64encode(buf).decode('ascii')
+        return f"data:image/png;base64,{b64}"
+    except Exception as e:
+        print(f"[GRAD-CAM OVERLAY ERROR]: {e}")
+        return None
+

@@ -25,6 +25,7 @@ export interface InferredPrediction {
     radius: number;
     intensity: number;
   };
+  gradCamHeatmapImage?: string;
   recommendedAction: AnalysisCase['recommendedAction'];
   clinicalExplanation: string;
   extractedFeatures: {
@@ -250,6 +251,7 @@ function formatModelPrediction(data: any, clinicalSite: string): InferredPredict
     confidence: typeof data.confidence === 'number' ? data.confidence : 0,
     probabilityDistribution,
     gradCamRegion,
+    gradCamHeatmapImage: data.gradcam_heatmap_image || undefined,
     recommendedAction,
     clinicalExplanation,
     extractedFeatures,
