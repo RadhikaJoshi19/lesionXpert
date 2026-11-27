@@ -486,6 +486,19 @@ def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "Re
         "timestamp": datetime.now().isoformat()
     }
 
+def safe_display_dataframe(df: pd.DataFrame):
+    """
+    Renders DataFrame safely across all cloud/local environments.
+    Falls back gracefully to st.table or HTML table if pyarrow has ABI/Import issues.
+    """
+    try:
+        st.dataframe(df, use_container_width=True)
+    except (ImportError, ModuleNotFoundError, Exception, BaseException):
+        try:
+            st.table(df)
+        except Exception:
+            st.markdown(df.to_html(classes="table", index=False), unsafe_allow_html=True)
+
 def get_image_hash(pil_image: Image.Image) -> str:
     """Computes MD5 hash for image caching to prevent repeated neural inference."""
     import io, hashlib
@@ -821,7 +834,7 @@ def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
             "Quality Status": q["status"]
         })
     st.markdown("##### 📊 Multi-Photograph Inference Summary")
-    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
+    safe_display_dataframe(pd.DataFrame(summary_rows))
 
     # Primary analysis result
     primary_res = analyzed_results[st.session_state["primary_image_index"]]["result"]
@@ -1139,7 +1152,7 @@ def render_differential_comparison_view():
     with diff_tab2:
         st.markdown("#### Comprehensive WHO Diagnostic Reference Registry")
         df_diff = generate_differential_table()
-        st.dataframe(df_diff, use_container_width=True)
+        safe_display_dataframe(df_diff)
 
         for code in get_all_conditions():
             ref = get_condition_reference(code)
@@ -1246,7 +1259,7 @@ def render_doctor_workspace(user: dict):
                 }
                 for c in cases[:8]
             ])
-            st.dataframe(df_cases, use_container_width=True)
+            safe_display_dataframe(df_cases)
         else:
             st.info("No cases recorded in database yet.")
 
