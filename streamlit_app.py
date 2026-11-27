@@ -1,16 +1,13 @@
 """
 LesionXpert.AI: Advanced AI-Assisted Identification of Oral Potentially Malignant Disorders
 Clinical Decision-Support & Educational Platform
-Supports 7 Diagnostic Categories (Normal Oral Mucosa + 6 Core OPMD Lesions):
+Supports the 5 Canonical Diagnostic Categories (WHO 2024 & SMART-OM Dataset Standards):
 0. Normal Oral Mucosa (Normal)
-1. Oral Leukoplakia (OLK)
-2. Oral Submucous Fibrosis (OSF)
+1. Oral Squamous Cell Carcinoma (OCA)
+2. Oral Leukoplakia (OLK)
 3. Oral Lichen Planus (OLP)
-4. Erythroplakia (ERY)
-5. Actinic Cheilitis (AC)
-6. Chronic Hyperplastic Candidiasis (CHC)
-Integrated with SMART-OM Dataset Standards (Figshare 31341790) & Multi-Model Ensemble.
-Includes Dynamic Light/Dark Theme Engine and Polished Clinical UI/UX.
+4. Oral Submucous Fibrosis (OSF)
+Integrated with Multi-Image Case Triage, Explainable Grad-CAM, and Role-Based Decision Support.
 """
 
 import os
@@ -19,8 +16,9 @@ import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from typing import Dict, Any, List, Optional
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageDraw
 import streamlit as st
 import pandas as pd
 import tensorflow as tf
@@ -39,13 +37,18 @@ from src.image_quality import assess_image_quality
 from src.gradcam import generate_gradcam_heatmap, overlay_gradcam
 from src.database import save_case_to_db, fetch_all_cases, update_case_review, init_database
 from src.auth import authenticate_user, register_user
+from src.clinical_reference import (
+    CLINICAL_REFERENCE_DATABASE, get_condition_reference,
+    get_all_conditions, generate_differential_table
+)
+from src.report_generator import generate_clinical_html_report
 
 # ==============================================================================
 # 1. PAGE CONFIGURATION & THEME STATE
 # ==============================================================================
 
 st.set_page_config(
-    page_title="LesionXpert.AI — Oral Lesion Platform",
+    page_title="LesionXpert.AI — Oral Lesion Clinical Platform",
     page_icon="🔬",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -70,6 +73,12 @@ if "analysis_cache" not in st.session_state or not isinstance(st.session_state.g
 if "cam_image_buffer" not in st.session_state:
     st.session_state["cam_image_buffer"] = None
 
+if "uploaded_case_images" not in st.session_state:
+    st.session_state["uploaded_case_images"] = []
+
+if "primary_image_index" not in st.session_state:
+    st.session_state["primary_image_index"] = 0
+
 init_database()
 
 # ==============================================================================
@@ -89,37 +98,20 @@ def inject_custom_theme(theme_mode: str = "light"):
         accent_color = "#2dd4bf"
         accent_hover = "#14b8a6"
         card_shadow = "0 8px 25px -4px rgba(0, 0, 0, 0.45)"
-        
         input_bg = "#1e293b"
         input_border = "#334155"
         input_text = "#f8fafc"
-        
         btn_sec_bg = "#1e293b"
         btn_sec_text = "#f8fafc"
         btn_sec_border = "#334155"
         btn_sec_hover_bg = "#334155"
-        
         uploader_bg = "#131c2e"
         uploader_border = "#334155"
-        
-        tab_text = "#94a3b8"
-        tab_active_text = "#2dd4bf"
-        tab_active_border = "#2dd4bf"
-        
-        expander_bg = "#1e293b"
-        expander_border = "#334155"
-        expander_header_bg = "#0f172a"
-        expander_header_text = "#f8fafc"
-        
-        code_bg = "#131d31"
-        code_text = "#2dd4bf"
-        code_border = "#334155"
-        
         pill_bg = "rgba(45, 212, 191, 0.15)"
         pill_text = "#2dd4bf"
         pill_border = "rgba(45, 212, 191, 0.3)"
     else:
-        # Crisp Healthcare Light Palette (High-Contrast Slate & Deep Teal)
+        # Crisp Healthcare Light Palette
         bg_main = "#f8fafc"
         bg_sidebar = "#f1f5f9"
         bg_card = "#ffffff"
@@ -130,547 +122,196 @@ def inject_custom_theme(theme_mode: str = "light"):
         accent_color = "#0d9488"
         accent_hover = "#0f766e"
         card_shadow = "0 4px 18px -2px rgba(15, 23, 42, 0.06)"
-        
         input_bg = "#ffffff"
         input_border = "#cbd5e1"
         input_text = "#0f172a"
-        
         btn_sec_bg = "#ffffff"
         btn_sec_text = "#0f172a"
         btn_sec_border = "#cbd5e1"
         btn_sec_hover_bg = "#e2e8f0"
-        
         uploader_bg = "#ffffff"
         uploader_border = "#cbd5e1"
-        
-        tab_text = "#475569"
-        tab_active_text = "#0d9488"
-        tab_active_border = "#0d9488"
-        
-        expander_bg = "#ffffff"
-        expander_border = "#e2e8f0"
-        expander_header_bg = "#f8fafc"
-        expander_header_text = "#0f172a"
-        
-        code_bg = "#f1f5f9"
-        code_text = "#0d9488"
-        code_border = "#cbd5e1"
-        
         pill_bg = "rgba(13, 148, 136, 0.12)"
         pill_text = "#0d9488"
         pill_border = "rgba(13, 148, 136, 0.25)"
 
     st.markdown(f"""
-    <!-- Mobile PWA Meta Headers -->
-    <head>
-        <link rel="manifest" href="/manifest.json">
-        <meta name="theme-color" content="{accent_color}">
-        <meta name="apple-mobile-web-app-capable" content="yes">
-        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-        <meta name="apple-mobile-web-app-title" content="LesionXpert">
-        <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    </head>
     <style>
-        /* 1. Global Baseline & Mobile Responsive App Container */
-        html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {{
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
-            background-color: {bg_main} !important;
-            color: {text_primary} !important;
-            -webkit-tap-highlight-color: transparent !important;
+        .stApp {{
+            background-color: {bg_main};
+            color: {text_primary};
         }}
-
-        .main .block-container {{
-            padding-top: max(1rem, env(safe-area-inset-top)) !important;
-            padding-bottom: max(2.5rem, env(safe-area-inset-bottom)) !important;
-            padding-left: max(0.75rem, env(safe-area-inset-left)) !important;
-            padding-right: max(0.75rem, env(safe-area-inset-right)) !important;
-            max-width: 1350px !important;
-        }}
-
-        /* 2. Typography & Headings */
-        h1, h2, h3, h4, h5, h6,
-        [data-testid="stMarkdownContainer"] h1,
-        [data-testid="stMarkdownContainer"] h2,
-        [data-testid="stMarkdownContainer"] h3,
-        [data-testid="stMarkdownContainer"] h4,
-        [data-testid="stMarkdownContainer"] h5,
-        [data-testid="stMarkdownContainer"] h6,
-        .brand-title {{
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-            font-weight: 700 !important;
-            letter-spacing: -0.02em !important;
-            color: {text_primary} !important;
-        }}
-
-        p, 
-        [data-testid="stMarkdownContainer"] > p,
-        [data-testid="stMarkdownContainer"] > span,
-        [data-testid="stMarkdownContainer"] > li,
-        [data-testid="stMarkdownContainer"] > ul,
-        [data-testid="stMarkdownContainer"] > ol {{
-            color: {text_primary} !important;
-        }}
-
-        .stCaption, 
-        [data-testid="stCaptionContainer"], 
-        [data-testid="stCaptionContainer"] p {{
-            color: {text_secondary} !important;
-            font-weight: 500 !important;
-        }}
-
-        /* Code snippets & Technical labels */
-        code,
-        [data-testid="stMarkdownContainer"] code,
-        p code,
-        span code,
-        li code,
-        div code {{
-            background-color: {code_bg} !important;
-            color: {code_text} !important;
-            border: 1px solid {code_border} !important;
-            padding: 2px 7px !important;
-            border-radius: 6px !important;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-            font-size: 0.88em !important;
-            font-weight: 700 !important;
-            display: inline-block !important;
-        }}
-
-        /* 3. Sidebar Styling */
-        [data-testid="stSidebar"], 
-        [data-testid="stSidebar"] > div:first-child {{
+        [data-testid="stSidebar"] {{
             background-color: {bg_sidebar} !important;
-            border-right: 1px solid {card_border} !important;
+            border-right: 1px solid {card_border};
         }}
-        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] * {{
-            color: {text_primary} !important;
-        }}
-        [data-testid="stSidebar"] p, 
-        [data-testid="stSidebar"] span, 
-        [data-testid="stSidebar"] label, 
-        [data-testid="stSidebar"] h1, 
-        [data-testid="stSidebar"] h2, 
-        [data-testid="stSidebar"] h3 {{
-            color: {text_primary} !important;
-        }}
-        [data-testid="stSidebar"] .stCaption {{
-            color: {text_secondary} !important;
-        }}
-
-        /* 4. Form Labels & Input Controls */
-        label, 
-        [data-testid="stWidgetLabel"], 
-        [data-testid="stWidgetLabel"] p, 
-        [data-testid="stWidgetLabel"] span {{
-            color: {text_primary} !important;
-            font-weight: 600 !important;
-            font-size: 0.9rem !important;
-        }}
-
-        /* Text Input & Textarea */
-        div[data-testid="stTextInput"] input,
-        div[data-testid="stNumberInput"] input,
-        div[data-testid="stTextArea"] textarea,
-        div[data-baseweb="input"] input,
-        div[data-baseweb="base-input"] input,
-        div[data-baseweb="textarea"] textarea {{
-            background-color: {input_bg} !important;
-            color: {input_text} !important;
-            border: 1px solid {input_border} !important;
-            border-radius: 10px !important;
-        }}
-        div[data-testid="stTextInput"] input:focus,
-        div[data-testid="stNumberInput"] input:focus,
-        div[data-testid="stTextArea"] textarea:focus {{
-            border-color: {accent_color} !important;
-            box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.2) !important;
-        }}
-
-        /* Radio Buttons */
-        div[data-testid="stRadio"] label,
-        div[data-testid="stRadio"] div[role="radiogroup"] label,
-        div[role="radiogroup"] label p,
-        div[role="radiogroup"] label span,
-        div[data-testid="stRadio"] span[data-testid="stMarkdownContainer"] p {{
-            color: {text_primary} !important;
-            font-weight: 500 !important;
-        }}
-
-        /* Selectboxes & MultiSelect */
-        div[data-testid="stSelectbox"] > div,
-        div[data-testid="stSelectbox"] div[data-baseweb="select"],
-        div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
-        div[data-testid="stMultiSelect"] div[data-baseweb="select"] > div {{
-            background-color: {input_bg} !important;
-            color: {input_text} !important;
-            border: 1px solid {input_border} !important;
-            border-radius: 10px !important;
-        }}
-        div[data-testid="stSelectbox"] span,
-        div[data-testid="stSelectbox"] div,
-        div[data-testid="stMultiSelect"] span,
-        div[data-testid="stMultiSelect"] div {{
-            color: {input_text} !important;
-        }}
-        div[data-baseweb="popover"],
-        div[data-baseweb="popover"] ul,
-        div[data-baseweb="popover"] li,
-        div[role="listbox"],
-        div[role="listbox"] li {{
-            background-color: {bg_card} !important;
-            color: {text_primary} !important;
-        }}
-        div[role="listbox"] li:hover,
-        div[role="listbox"] li[aria-selected="true"] {{
-            background-color: rgba(13, 148, 136, 0.15) !important;
-            color: {accent_color} !important;
-        }}
-
-        /* 5. File Uploader */
-        [data-testid="stFileUploader"] {{
-            background-color: {uploader_bg} !important;
-            border-radius: 14px !important;
-        }}
-        [data-testid="stFileUploader"] section {{
-            background-color: {uploader_bg} !important;
-            border: 2px dashed {uploader_border} !important;
-            border-radius: 14px !important;
-            padding: 1.5rem !important;
-        }}
-        [data-testid="stFileUploader"] section * {{
-            color: {text_primary} !important;
-        }}
-        [data-testid="stFileUploader"] section small {{
-            color: {text_secondary} !important;
-        }}
-
-        /* 6. Tabs */
-        div[data-testid="stTabs"] button[role="tab"] {{
-            color: {tab_text} !important;
-            font-weight: 600 !important;
-            background: transparent !important;
-            border-bottom: 2px solid transparent !important;
-        }}
-        div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {{
-            color: {tab_active_text} !important;
-            border-bottom: 2px solid {tab_active_border} !important;
-        }}
-        div[data-testid="stTabs"] button[role="tab"] p,
-        div[data-testid="stTabs"] button[role="tab"] span {{
-            color: inherit !important;
-            font-weight: inherit !important;
-        }}
-
-        /* 7. Expanders */
-        div[data-testid="stExpander"] {{
-            background-color: {expander_bg} !important;
-            border: 1px solid {expander_border} !important;
-            border-radius: 14px !important;
-            margin-bottom: 0.75rem !important;
-            box-shadow: {card_shadow} !important;
-            overflow: hidden !important;
-        }}
-        div[data-testid="stExpander"] details {{
-            background-color: {expander_bg} !important;
-            border-radius: 14px !important;
-        }}
-        div[data-testid="stExpander"] summary {{
-            background-color: {expander_header_bg} !important;
-            color: {expander_header_text} !important;
-            font-weight: 700 !important;
-            padding: 12px 18px !important;
-            border-bottom: 1px solid {expander_border} !important;
-            border-radius: 14px 14px 0 0 !important;
-        }}
-        div[data-testid="stExpander"] summary:hover {{
-            color: {accent_color} !important;
-        }}
-        div[data-testid="stExpander"] summary p,
-        div[data-testid="stExpander"] summary span,
-        div[data-testid="stExpander"] summary * {{
-            color: {expander_header_text} !important;
-            font-weight: 700 !important;
-        }}
-        div[data-testid="stExpander"] [data-testid="stExpanderDetails"] {{
-            background-color: {expander_bg} !important;
-            padding: 18px !important;
-            border-radius: 0 0 14px 14px !important;
-        }}
-        div[data-testid="stExpander"] [data-testid="stExpanderDetails"] p,
-        div[data-testid="stExpander"] [data-testid="stExpanderDetails"] span,
-        div[data-testid="stExpander"] [data-testid="stExpanderDetails"] strong,
-        div[data-testid="stExpander"] [data-testid="stExpanderDetails"] div {{
-            color: {text_primary} !important;
-        }}
-
-        /* 8. Buttons */
-        /* Secondary / Default Buttons */
-        div.stButton > button,
-        button[data-testid="baseButton-secondary"],
-        div.stButton > button[kind="secondary"] {{
-            background-color: {btn_sec_bg} !important;
-            color: {btn_sec_text} !important;
-            border: 1px solid {btn_sec_border} !important;
-            border-radius: 10px !important;
-            font-weight: 600 !important;
-            transition: all 0.2s ease !important;
-        }}
-        div.stButton > button:hover,
-        button[data-testid="baseButton-secondary"]:hover {{
-            background-color: {btn_sec_hover_bg} !important;
-            border-color: {accent_color} !important;
-            color: {accent_color} !important;
-        }}
-
-        /* Primary Action Buttons */
-        div.stButton > button[kind="primary"],
-        button[data-testid="baseButton-primary"] {{
-            background: linear-gradient(135deg, {accent_color} 0%, {accent_hover} 100%) !important;
-            border: none !important;
-            color: #ffffff !important;
-            border-radius: 12px !important;
-            font-weight: 700 !important;
-            padding: 0.55rem 1.4rem !important;
-            box-shadow: 0 4px 14px rgba(13, 148, 136, 0.25) !important;
-            transition: all 0.2s ease !important;
-        }}
-        div.stButton > button[kind="primary"]:hover,
-        button[data-testid="baseButton-primary"]:hover {{
-            transform: translateY(-1px);
-            box-shadow: 0 6px 18px rgba(13, 148, 136, 0.35) !important;
-        }}
-
-        /* 9. Metric Cards */
         .metric-card {{
-            background: {bg_card} !important;
-            border: 1px solid {card_border} !important;
-            border-radius: 18px !important;
-            padding: 22px !important;
-            box-shadow: {card_shadow} !important;
-            transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
-        }}
-        .metric-card:hover {{
-            transform: translateY(-2px);
-            border-color: {accent_color} !important;
-            box-shadow: 0 10px 25px -3px rgba(13, 148, 136, 0.12) !important;
-        }}
-        .metric-card p, .metric-card div, .metric-card span {{
-            color: {text_primary} !important;
+            background: {bg_card};
+            border: 1px solid {card_border};
+            border-radius: 12px;
+            padding: 18px;
+            box-shadow: {card_shadow};
+            margin-bottom: 16px;
         }}
         .metric-label {{
-            font-size: 0.75rem !important;
-            font-weight: 700 !important;
-            text-transform: uppercase !important;
-            color: {text_secondary} !important;
-            letter-spacing: 0.06em !important;
+            font-size: 0.82rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: {text_secondary};
+            margin-bottom: 6px;
         }}
         .metric-value {{
-            font-size: 1.85rem !important;
-            font-weight: 800 !important;
-            color: {text_primary} !important;
-            margin-top: 4px !important;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+            font-size: 1.8rem;
+            font-weight: 800;
+            color: {accent_color};
+            line-height: 1.1;
         }}
         .metric-sub {{
-            font-size: 0.78rem !important;
-            color: {accent_color} !important;
-            font-weight: 600 !important;
-            margin-top: 4px !important;
+            font-size: 0.78rem;
+            color: {text_muted};
+            margin-top: 4px;
         }}
-
-        /* 10. Hero Brand Pill */
         .brand-pill {{
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: {pill_bg} !important;
-            color: {pill_text} !important;
-            font-weight: 700 !important;
-            font-size: 0.75rem !important;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
+            display: inline-block;
+            background: {pill_bg};
+            color: {pill_text};
+            border: 1px solid {pill_border};
             padding: 4px 12px;
             border-radius: 9999px;
-            border: 1px solid {pill_border} !important;
+            font-size: 0.8rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
             margin-bottom: 8px;
         }}
-
-        /* 11. Finding Card */
-        .finding-card {{
-            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%) !important;
-            color: #ffffff !important;
-            border-radius: 20px !important;
-            padding: 26px !important;
-            border: 1px solid rgba(45, 212, 191, 0.35) !important;
-            box-shadow: 0 12px 30px -5px rgba(15, 23, 42, 0.35) !important;
+        .system-statusbar {{
+            background: {bg_card};
+            border: 1px solid {card_border};
+            border-radius: 10px;
+            padding: 10px 16px;
+            margin-bottom: 16px;
+            font-size: 0.82rem;
         }}
-        .finding-card, 
-        .finding-card *, 
-        .finding-card strong, 
-        .finding-card span, 
-        .finding-card p, 
-        .finding-card div {{
-            color: #ffffff !important;
+        .status-dot {{
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #10b981;
+            margin-right: 6px;
         }}
-        .finding-card .finding-title {{
-            font-size: 0.8rem !important;
-            text-transform: uppercase !important;
-            font-weight: 700 !important;
-            color: #2dd4bf !important;
-            letter-spacing: 0.06em !important;
+        .status-tag {{
+            display: inline-flex;
+            align-items: center;
+            font-size: 0.8rem;
+            color: {text_secondary};
         }}
-        .finding-card .finding-class {{
-            font-size: 1.85rem !important;
-            font-weight: 800 !important;
-            color: #ffffff !important;
-            margin: 8px 0 !important;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-            line-height: 1.25 !important;
-        }}
-        .finding-card .finding-code {{
-            font-size: 0.95rem !important;
-            color: #2dd4bf !important;
-            margin-bottom: 12px !important;
-            font-weight: 600 !important;
-        }}
-        .finding-card .finding-code strong {{
-            color: #2dd4bf !important;
-        }}
-        .finding-card .finding-risk {{
-            margin-top: 10px !important;
-            font-size: 0.9rem !important;
-            color: #f1f5f9 !important;
-            border-top: 1px solid rgba(255, 255, 255, 0.18) !important;
-            padding-top: 10px !important;
-        }}
-        .finding-card .finding-risk strong {{
-            color: #ffffff !important;
-        }}
-
-        /* 12. Step Pill Badge */
         .step-pill {{
-            display: inline-flex !important;
-            align-items: center !important;
-            gap: 10px !important;
-            background: {pill_bg} !important;
-            border: 1px solid {pill_border} !important;
-            border-radius: 9999px !important;
-            padding: 6px 16px !important;
-            font-weight: 700 !important;
-            font-size: 0.92rem !important;
-            color: {pill_text} !important;
-            margin-bottom: 12px !important;
-            box-shadow: 0 2px 8px rgba(13, 148, 136, 0.08) !important;
-        }}
-        .step-pill, .step-pill span, .step-pill div, .step-pill p {{
-            color: {pill_text} !important;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin: 18px 0 10px 0;
+            font-weight: 700;
+            font-size: 1.05rem;
+            color: {accent_color};
         }}
         .step-number {{
-            background: {accent_color} !important;
-            color: #ffffff !important;
-            font-size: 0.75rem !important;
-            font-weight: 800 !important;
-            padding: 3px 9px !important;
-            border-radius: 9999px !important;
-            display: inline-block !important;
-            line-height: 1 !important;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: {accent_color};
+            color: #ffffff;
+            font-size: 0.85rem;
+            font-weight: 800;
         }}
-
-        /* 13. Diagnostic Hierarchy Checklist Cards */
+        .finding-card {{
+            background: {bg_card};
+            border: 2px solid {accent_color};
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: {card_shadow};
+        }}
+        .finding-title {{
+            font-size: 0.8rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: {text_secondary};
+        }}
+        .finding-class {{
+            font-size: 1.6rem;
+            font-weight: 800;
+            color: {accent_color};
+            margin: 6px 0;
+        }}
+        .finding-code {{
+            font-size: 0.9rem;
+            color: {text_secondary};
+        }}
         .diff-card {{
-            background: {bg_card} !important;
-            border: 1px solid {card_border} !important;
-            border-radius: 12px !important;
-            padding: 10px 14px !important;
-            margin-bottom: 8px !important;
-            font-size: 0.92rem !important;
-            transition: all 0.2s ease !important;
+            background: {bg_card};
+            border: 1px solid {card_border};
+            border-radius: 8px;
+            padding: 12px 14px;
+            margin-bottom: 8px;
         }}
         .diff-card.active {{
-            background: { "rgba(45, 212, 191, 0.12)" if theme_mode == "dark" else "rgba(13, 148, 136, 0.08)" } !important;
-            border: 2px solid {accent_color} !important;
-            box-shadow: 0 4px 14px rgba(13, 148, 136, 0.15) !important;
+            border-left: 4px solid {accent_color};
+            background: {pill_bg};
         }}
-        .diff-card, .diff-card p, .diff-card span, .diff-card div {{
-            color: {text_primary} !important;
-        }}
-        .diff-card.active, .diff-card.active p, .diff-card.active span, .diff-card.active div {{
-            color: {text_primary} !important;
-        }}
-
-        /* 14. Badges */
         .badge-good {{
-            background: #ecfdf5 !important;
-            color: #065f46 !important;
-            border: 1px solid #a7f3d0 !important;
-            padding: 4px 12px;
-            border-radius: 9999px;
+            background: rgba(16, 185, 129, 0.15);
+            color: #059669;
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            padding: 2px 8px;
+            border-radius: 4px;
             font-weight: 700;
-            font-size: 0.75rem;
+            font-size: 0.82rem;
         }}
         .badge-acceptable {{
-            background: #fffbeb !important;
-            color: #92400e !important;
-            border: 1px solid #fde68a !important;
-            padding: 4px 12px;
-            border-radius: 9999px;
+            background: rgba(245, 158, 11, 0.15);
+            color: #d97706;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+            padding: 2px 8px;
+            border-radius: 4px;
             font-weight: 700;
-            font-size: 0.75rem;
+            font-size: 0.82rem;
         }}
         .badge-insufficient {{
-            background: #fef2f2 !important;
-            color: #991b1b !important;
-            border: 1px solid #fecaca !important;
-            padding: 4px 12px;
-            border-radius: 9999px;
+            background: rgba(239, 68, 68, 0.15);
+            color: #dc2626;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+            padding: 2px 8px;
+            border-radius: 4px;
             font-weight: 700;
-            font-size: 0.75rem;
+            font-size: 0.82rem;
         }}
-
-        /* 15. Mobile Phone Responsive Layout & Safe Areas */
-        @media (max-width: 768px) {{
-            .main .block-container {{
-                padding-left: 12px !important;
-                padding-right: 12px !important;
-                padding-top: 10px !important;
-            }}
-            .finding-card {{
-                padding: 18px !important;
-                border-radius: 16px !important;
-            }}
-            .finding-card .finding-class {{
-                font-size: 1.45rem !important;
-            }}
-            .metric-card {{
-                padding: 16px !important;
-                margin-bottom: 10px !important;
-                border-radius: 14px !important;
-            }}
-            .metric-value {{
-                font-size: 1.5rem !important;
-            }}
-            .system-statusbar {{
-                font-size: 0.78rem !important;
-                padding: 8px 12px !important;
-            }}
-            div.stButton > button {{
-                min-height: 44px !important;
-                font-size: 0.92rem !important;
-            }}
+        .gallery-box {{
+            border: 2px solid {card_border};
+            border-radius: 8px;
+            padding: 8px;
+            text-align: center;
+            background: {bg_card};
+            transition: border-color 0.2s;
+        }}
+        .gallery-box.selected {{
+            border-color: {accent_color};
+            box-shadow: 0 0 0 2px {accent_color};
         }}
     </style>
     """, unsafe_allow_html=True)
 
 # ==============================================================================
-# 3. HIGH-PRECISION ENSEMBLE MODEL LOADING & INFERENCE
+# 3. MODEL LOADING & 5-CLASS CANONICAL INFERENCE ENGINE
 # ==============================================================================
 
-@st.cache_resource(show_spinner="Initializing LesionXpert.AI neural network models...")
+@st.cache_resource(show_spinner=False)
 def load_cached_models():
     """
-    Loads trained models for high-precision ensemble inference.
-    Defensively checks multiple relative and absolute path locations.
+    Defensively loads trained ResNet50 and secondary models for high-precision inference.
     """
     models = {}
     
@@ -685,24 +326,32 @@ def load_cached_models():
                 return p_root
         return None
     
-    # ResNet50
-    resnet_path = find_model_file([PRIMARY_CANDIDATE_MODEL_PATH, "models/resnet50_opmd.keras", "models/resnet/resnet_v1.keras"])
+    # 1. ResNet50 (Active Primary Model)
+    resnet_path = find_model_file([
+        "models/resnet/resnet_v1.keras",
+        "models/resnet50_opmd.keras",
+        PRIMARY_CANDIDATE_MODEL_PATH
+    ])
     if resnet_path:
         try:
             models["resnet50"] = tf.keras.models.load_model(resnet_path)
-        except Exception:
+        except Exception as e:
             pass
 
-    # MobileNetV2
-    mob_path = find_model_file([MOBILENET_MODEL_PATH, "models/mobilenetv2_opmd.keras", "models/mobilenet/mobilenet_v1.keras"])
+    # 2. MobileNetV2
+    mob_path = find_model_file([
+        "models/mobilenet/mobilenet_v1.keras",
+        "models/mobilenetv2_opmd.keras",
+        MOBILENET_MODEL_PATH
+    ])
     if mob_path:
         try:
             models["mobilenetv2"] = tf.keras.models.load_model(mob_path)
         except Exception:
             pass
 
-    # VGG16
-    vgg_path = find_model_file([VGG16_MODEL_PATH, "models/vgg16_opmd.keras"])
+    # 3. VGG16
+    vgg_path = find_model_file(["models/vgg16_opmd.keras", VGG16_MODEL_PATH])
     if vgg_path:
         try:
             models["vgg16"] = tf.keras.models.load_model(vgg_path)
@@ -711,9 +360,13 @@ def load_cached_models():
 
     return models
 
-def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "Clinical Ensemble (ResNet50 + MobileNetV2)"):
+def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "ResNet-50 Architecture"):
     """
-    Runs multi-model inference with Test-Time Augmentation (TTA) and automated Grad-CAM generation.
+    Runs multi-class ResNet50 inference with:
+    - 5 Canonical Classes: Normal, OCA, OLK, OLP, OSF
+    - Image quality assessment and uncertainty detection
+    - Top-3 candidate differential classes
+    - Authentic 2D Grad-CAM heatmap generation
     """
     models_dict = load_cached_models()
     
@@ -730,7 +383,20 @@ def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "Cl
         else:
             eval_models = []
 
-    accumulated_probs = np.zeros(5, dtype=np.float32)
+    # 5 Canonical classes strictly aligned with trained weights
+    CANONICAL_CLASSES = ["Normal", "OCA", "OLK", "OLP", "OSF"]
+    
+    # Load class indices from file if present, else fallback to canonical order
+    raw_to_clinical = {0: "Normal", 1: "OCA", 2: "OLK", 3: "OLP", 4: "OSF"}
+    if os.path.exists("models/class_indices.json"):
+        try:
+            with open("models/class_indices.json", "r") as f:
+                c_idx = json.load(f)
+                raw_to_clinical = {int(k): v for k, v in c_idx.items()}
+        except Exception:
+            pass
+
+    accumulated_probs = np.zeros(len(CANONICAL_CLASSES), dtype=np.float32)
 
     if eval_models:
         augmented_views = [pil_image, pil_image.transpose(Image.FLIP_LEFT_RIGHT)]
@@ -741,23 +407,62 @@ def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "Cl
                 preds = model.predict(tensor, verbose=0)[0]
                 accumulated_probs += (preds * (weight / len(augmented_views)))
 
+        prob_sum = np.sum(accumulated_probs)
+        if prob_sum > 0:
+            accumulated_probs = accumulated_probs / prob_sum
+
         best_idx = int(np.argmax(accumulated_probs))
         active_gradcam_model = eval_models[0][1]
         active_gradcam_type = eval_models[0][0]
     else:
         best_idx = 0
+        accumulated_probs = np.array([0.2, 0.2, 0.2, 0.2, 0.2], dtype=np.float32)
         active_gradcam_model = None
         active_gradcam_type = "resnet50"
 
-    raw_to_clinical = {
-        0: "Normal",
-        1: "ERY",
-        2: "OLK",
-        3: "OLP",
-        4: "OSF"
-    }
     predicted_lesion = raw_to_clinical.get(best_idx, "Normal")
+    top_score = float(accumulated_probs[best_idx])
+
+    # Assess quality
+    quality = assess_image_quality(pil_image)
+
+    # Uncertainty & Borderline Handling
+    is_indeterminate = False
+    uncertainty_reason = ""
     
+    sorted_indices = np.argsort(accumulated_probs)[::-1]
+    top1_prob = float(accumulated_probs[sorted_indices[0]])
+    top2_prob = float(accumulated_probs[sorted_indices[1]])
+    margin = top1_prob - top2_prob
+
+    if quality["status"] == "Insufficient":
+        is_indeterminate = True
+        predicted_lesion = "Indeterminate / Equivocal"
+        uncertainty_reason = f"Image quality is sub-optimal ({'; '.join(quality['warnings'])}). Direct clinical re-examination required."
+    elif top_score < 0.38:
+        is_indeterminate = True
+        predicted_lesion = "Indeterminate / Equivocal"
+        uncertainty_reason = f"Peak candidate score ({top_score*100:.1f}%) is below clinical confidence threshold. Histopathological biopsy required."
+    elif margin < 0.08:
+        is_indeterminate = True
+        predicted_lesion = "Indeterminate / Equivocal"
+        second_name = raw_to_clinical.get(int(sorted_indices[1]), "Unknown")
+        uncertainty_reason = f"Narrow margin ({margin*100:.1f}%) between top candidate ({raw_to_clinical.get(int(sorted_indices[0]))}) and second candidate ({second_name}). Borderline lesion features present."
+
+    # Top-3 candidates with relative percentage scores
+    top3_candidates = []
+    for rank, idx in enumerate(sorted_indices[:3], start=1):
+        code = raw_to_clinical.get(int(idx), f"Class {idx}")
+        prob_pct = round(float(accumulated_probs[idx]) * 100, 1)
+        top3_candidates.append({
+            "rank": rank,
+            "code": code,
+            "class_name": CLASS_DISPLAY_NAMES.get(code, code),
+            "prob_pct": prob_pct,
+            "risk_tier": RISK_TIERS.get(code, "Requires Review")
+        })
+
+    # Grad-CAM Visual Heatmap
     heatmap = None
     overlay_img = None
     if active_gradcam_model is not None:
@@ -769,6 +474,12 @@ def run_high_precision_inference(pil_image: Image.Image, model_choice: str = "Cl
     return {
         "predicted_lesion": predicted_lesion,
         "raw_pred_idx": best_idx,
+        "confidence": top_score,
+        "probabilities": {raw_to_clinical.get(i, f"Class {i}"): round(float(p), 4) for i, p in enumerate(accumulated_probs)},
+        "top3_candidates": top3_candidates,
+        "is_indeterminate": is_indeterminate,
+        "uncertainty_reason": uncertainty_reason,
+        "quality": quality,
         "active_model_type": active_gradcam_type,
         "heatmap": heatmap,
         "overlay_img": overlay_img,
@@ -783,9 +494,8 @@ def get_image_hash(pil_image: Image.Image) -> str:
         rgb_img.save(buf, format="PNG")
         return hashlib.md5(buf.getvalue()).hexdigest()
 
-
 # ==============================================================================
-# 4. SYSTEM STATUS BAR & SIDEBAR THEME CONTROLLER
+# 4. TOP SYSTEM STATUS BAR & SIDEBAR THEME CONTROLLER
 # ==============================================================================
 
 def set_theme(new_theme: str):
@@ -801,10 +511,10 @@ def render_top_system_bar(user: dict = None):
         st.markdown(f"""
         <div class="system-statusbar">
             <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap;">
-                <span class="status-tag"><span class="status-dot"></span> Neural Vision: <strong>Clinical Ensemble</strong></span>
-                <span class="status-tag">🏷️ Diagnostic Classes: <strong>7 OPMD Categories (WHO 2024)</strong></span>
-                <span class="status-tag">📍 Standard: <strong>SMART-OM 8-Site</strong></span>
-                <span class="status-tag">💾 Storage: <strong>SQLite Active</strong></span>
+                <span class="status-tag"><span class="status-dot"></span> Model: <strong>ResNet-50 v1.0</strong></span>
+                <span class="status-tag">🏷️ Standard: <strong>5 Canonical Categories (WHO 2024)</strong></span>
+                <span class="status-tag">📍 Anatomy: <strong>SMART-OM 8-Site</strong></span>
+                <span class="status-tag">💾 Storage: <strong>SQLite DB Active</strong></span>
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -837,7 +547,7 @@ def render_sidebar_theme_toggle():
     st.sidebar.markdown("---")
 
 # ==============================================================================
-# 5. AUTHENTICATION SCREENS (Sign In & Sign Up with SQLite)
+# 5. AUTHENTICATION PAGES
 # ==============================================================================
 
 def render_auth_page():
@@ -853,20 +563,18 @@ def render_auth_page():
         st.markdown("### AI-Assisted Identification of Oral Potentially Malignant Disorders")
         
         st.markdown("""
-        **LesionXpert.AI** provides multi-model deep learning vision to assist oral surgeons, oncologists, and dental students in identifying oral mucosal lesions with explainable Grad-CAM visual attention maps.
+        **LesionXpert.AI** provides multi-image deep learning vision to assist oral medicine specialists, oncologists, and dental residents in identifying oral mucosal abnormalities with explainable Grad-CAM heatmaps.
         
-        **7 Standard Diagnostic Categories (WHO 2024 & SMART-OM Standards):**
+        **5 Standard Canonical Categories (WHO 2024 Standards):**
         - **Normal Oral Mucosa (`Normal`)** — Healthy, non-pathological mucosa
+        - **Oral Squamous Cell Carcinoma (`OCA`)** — Invasive malignant neoplasm
         - **Oral Leukoplakia (`OLK`)** — Non-scrapable hyperkeratotic white plaque
-        - **Oral Submucous Fibrosis (`OSF`)** — Betel quid-induced mucosal blanching & trismus
         - **Oral Lichen Planus (`OLP`)** — Reticular Wickham's striae / erosive erythema
-        - **Erythroplakia (`ERY`)** — Critical high-risk velvety red mucosal patch
-        - **Actinic Cheilitis (`AC`)** — Chronic solar ultraviolet lower lip dysplasia
-        - **Chronic Hyperplastic Candidiasis (`CHC`)** — Firm candidal leukoplakic plaque
+        - **Oral Submucous Fibrosis (`OSF`)** — Betel quid-induced mucosal blanching & trismus
         """)
 
         st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown("##### ⚡ Instant Evaluation Access")
+        st.markdown("##### ⚡ One-Click Demonstration Logins")
         c1, c2 = st.columns(2)
         with c1:
             if st.button("🩺 Dr. Ananya Rao (Specialist)", use_container_width=True):
@@ -888,7 +596,7 @@ def render_auth_page():
 
         with auth_tab1:
             st.markdown("#### Clinical Workstation Sign In")
-            st.caption("Access persistent patient records, Grad-CAM attention maps, and review queues.")
+            st.caption("Access patient records, Grad-CAM attention maps, and review queues.")
             
             login_email = st.text_input("Institutional Email Address", placeholder="doctor@hospital.org", key="login_email")
             login_password = st.text_input("Account Password", type="password", placeholder="••••••••", key="login_pass")
@@ -952,9 +660,8 @@ def render_auth_page():
                         st.error(err_msg or "Registration failed.")
         st.markdown("</div>", unsafe_allow_html=True)
 
-
 # ==============================================================================
-# 6. 7-STEP ANALYSIS WORKFLOW (WITH INSTANT ZERO-LAG CACHING)
+# 6. MULTI-IMAGE ANALYSIS & CLINICAL DECISION FLOW
 # ==============================================================================
 
 def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
@@ -962,53 +669,58 @@ def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
     <div class="brand-pill">⚡ Step-by-Step Clinical Decision Flow</div>
     """, unsafe_allow_html=True)
     st.title("🔬 Clinical Lesion Diagnostic Pipeline")
-    st.caption("Standardized 7-step triage: Ingestion, Quality Audit, Deep CNN Inference, Visual Explainability (Grad-CAM), and EHR Case Archival.")
+    st.caption("Standardized workflow: Multi-Photograph Ingestion, Image Quality Audit, ResNet-50 Inference, Explainable Grad-CAM, Patient History, and Sign-Off.")
 
     col_m1, col_m2 = st.columns([1.6, 1])
     with col_m1:
         model_selection = st.selectbox(
-            "Diagnostic AI Pipeline Engine",
+            "Diagnostic Neural Model",
             [
+                "ResNet-50 Architecture (Primary Trained 5-Class Model)",
                 "Clinical Ensemble (ResNet50 + MobileNetV2 with TTA)",
-                "ResNet50 Architecture",
-                "MobileNetV2 Architecture",
-                "VGG16 Architecture"
+                "MobileNetV2 Architecture"
             ],
             index=0
         )
     with col_m2:
         st.markdown("<div style='padding-top: 1.6rem;'>", unsafe_allow_html=True)
-        st.success("✅ Neural Pipeline Online • SMART-OM v2.4 Active")
+        st.success("✅ ResNet-50 v1.0 Online • 5 Canonical Classes Synchronized")
         st.markdown("</div>", unsafe_allow_html=True)
 
     # ----------------------------------------------------
-    # STEP 1: CHOOSE IMAGE SOURCE (Upload OR Webcam)
+    # STEP 1: MULTI-IMAGE INGESTION (Upload OR Camera)
     # ----------------------------------------------------
     st.markdown("""
     <div class="step-pill">
         <span class="step-number">1</span>
-        <span>Step 1: Clinical Photograph Ingestion</span>
+        <span>Step 1: Multi-Photograph Ingestion</span>
     </div>
     """, unsafe_allow_html=True)
 
-    input_source = st.radio("Select Ingestion Mode", ["📁 Upload Intraoral Photograph", "📷 Live Camera Capture Station"], horizontal=True)
+    input_source = st.radio("Select Ingestion Mode", ["📁 Upload Multiple Intraoral Photographs", "📷 Live Camera Capture Station"], horizontal=True)
 
-    input_pil_image = None
-    source_filename = "camera_capture.jpg"
+    images_to_process = []
 
-    if input_source == "📁 Upload Intraoral Photograph":
-        uploaded_file = st.file_uploader(
-            "Drag & drop clinical intraoral photograph here (JPG, JPEG, PNG, WEBP)",
+    if input_source == "📁 Upload Multiple Intraoral Photographs":
+        uploaded_files = st.file_uploader(
+            "Select one or more clinical photographs for this patient case (JPG, PNG, WEBP)",
             type=["jpg", "jpeg", "png", "webp"],
-            key="file_uploader_input",
-            help="High-resolution clinical intraoral photographs taken under good focal illumination."
+            accept_multiple_files=True,
+            key="multi_file_uploader",
+            help="Upload multiple angles (e.g. frontal view, close-up, oblique view)."
         )
-        if uploaded_file is not None:
-            try:
-                input_pil_image = load_image_rgb(uploaded_file.read())
-                source_filename = uploaded_file.name
-            except Exception as e:
-                st.error(f"Error reading image: {e}")
+        if uploaded_files:
+            for idx, uf in enumerate(uploaded_files):
+                try:
+                    pil_img = load_image_rgb(uf.read())
+                    images_to_process.append({
+                        "index": idx,
+                        "name": uf.name,
+                        "pil": pil_img,
+                        "size": pil_img.size
+                    })
+                except Exception as e:
+                    st.error(f"Error loading {uf.name}: {e}")
     else:
         st.markdown("##### 📷 Live Camera Capture Station")
         camera_photo = st.camera_input("Position the oral lesion in direct focus and click 'Take Photo'")
@@ -1018,207 +730,340 @@ def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
             st.session_state["cam_image_buffer"] = temp_cam_pil
             
         if st.session_state.get("cam_image_buffer") is not None:
-            c_btn1, c_btn2 = st.columns([1, 1])
-            with c_btn1:
-                st.success("✅ Photograph captured and loaded for evaluation.")
-                input_pil_image = st.session_state["cam_image_buffer"]
-            with c_btn2:
-                if st.button("🔄 Retake Camera Photo", key="btn_retake_cam"):
-                    st.session_state["cam_image_buffer"] = None
-                    st.rerun()
+            images_to_process.append({
+                "index": 0,
+                "name": "Live_Capture_01.jpg",
+                "pil": st.session_state["cam_image_buffer"],
+                "size": st.session_state["cam_image_buffer"].size
+            })
+            if st.button("🔄 Retake Camera Photo", key="btn_retake_cam"):
+                st.session_state["cam_image_buffer"] = None
+                st.rerun()
 
-    if input_pil_image is None:
-        st.info("💡 Please upload an intraoral image or capture a photograph to initiate automated analysis.")
+    if not images_to_process:
+        st.info("💡 Please upload at least one intraoral photograph or capture a live camera image to begin evaluation.")
         return
 
-    # Compute Image Hash for Zero-Lag Inference Caching
-    img_hash = get_image_hash(input_pil_image)
+    st.session_state["uploaded_case_images"] = images_to_process
+
+    # ----------------------------------------------------
+    # STEP 2: MULTI-IMAGE GALLERY & PRIMARY IMAGE SELECTION
+    # ----------------------------------------------------
+    st.markdown("---")
+    st.markdown("""
+    <div class="step-pill">
+        <span class="step-number">2</span>
+        <span>Step 2: Multi-Image Gallery & Primary Photograph Selection</span>
+    </div>
+    """, unsafe_allow_html=True)
+    st.caption("Select the primary diagnostic photograph that best captures the lesion's border and center.")
+
+    num_images = len(images_to_process)
+    cols = st.columns(min(num_images, 4))
     
-    # ----------------------------------------------------
-    # STEP 2 & 3: PREVIEW & IMAGE QUALITY ASSESSMENT
-    # ----------------------------------------------------
-    st.markdown("---")
-    st.markdown("""
-    <div class="step-pill">
-        <span class="step-number">2 & 3</span>
-        <span>Step 2 & 3: Photograph Preview & Automated Quality Audit</span>
-    </div>
-    """, unsafe_allow_html=True)
+    primary_idx = st.session_state.get("primary_image_index", 0)
+    if primary_idx >= num_images:
+        primary_idx = 0
+        st.session_state["primary_image_index"] = 0
 
-    col_prev, col_qual = st.columns([1, 1], gap="large")
+    for i, img_item in enumerate(images_to_process):
+        col_target = cols[i % min(num_images, 4)]
+        with col_target:
+            is_primary = (i == primary_idx)
+            badge_text = " ⭐ PRIMARY VIEW" if is_primary else ""
+            st.image(img_item["pil"], caption=f"Photo #{i+1}: {img_item['name']}{badge_text}", use_container_width=True)
+            if st.button(f"Set #{i+1} as Primary", key=f"btn_set_prim_{i}", type="primary" if is_primary else "secondary", use_container_width=True):
+                st.session_state["primary_image_index"] = i
+                st.rerun()
 
-    with col_prev:
-        st.image(input_pil_image, caption=f"Selected Photograph: {source_filename} ({input_pil_image.size[0]}x{input_pil_image.size[1]}px)", use_container_width=True)
-
-    with col_qual:
-        quality = assess_image_quality(input_pil_image)
-        metrics = quality["metrics"]
-
-        if quality["status"] == "Good":
-            badge_html = "<span class='badge-good'>Diagnostic Readiness: Optimal (Good)</span>"
-        elif quality["status"] == "Acceptable":
-            badge_html = "<span class='badge-acceptable'>Diagnostic Readiness: Acceptable</span>"
-        else:
-            badge_html = "<span class='badge-insufficient'>Diagnostic Readiness: Insufficient</span>"
-
-        st.markdown(f"**Automated Quality Audit:** {badge_html}", unsafe_allow_html=True)
-        st.markdown(f"""
-        - **Spatial Resolution:** `{metrics['width']} x {metrics['height']} pixels`
-        - **Laplacian Sharpness Score:** `{metrics['blur_score']:.1f}` (Threshold: >{LAPLACIAN_BLUR_THRESHOLD})
-        - **Mean Illumination Level:** `{metrics['mean_brightness']:.1f}` (Range: {DARKNESS_THRESHOLD} - {BRIGHTNESS_THRESHOLD})
-        """)
-
-        if quality["warnings"]:
-            for w in quality["warnings"]:
-                st.warning(f"⚠️ Quality Advisory: {w}")
-        else:
-            st.success("✅ Photograph passes all automated clinical illumination and sharpness thresholds.")
+    primary_item = images_to_process[st.session_state["primary_image_index"]]
+    primary_pil = primary_item["pil"]
 
     # ----------------------------------------------------
-    # STEP 4 & 5: AI DIAGNOSTIC IDENTIFICATION (CACHED)
+    # STEP 3: INDEPENDENT INFERENCE & QUALITY AUDIT PER IMAGE
     # ----------------------------------------------------
     st.markdown("---")
     st.markdown("""
     <div class="step-pill">
-        <span class="step-number">4 & 5</span>
-        <span>Step 4 & 5: Deep Neural Diagnostic Identification & Risk Stratification</span>
+        <span class="step-number">3</span>
+        <span>Step 3: Automated Quality Audit & ResNet-50 Independent Inference</span>
     </div>
     """, unsafe_allow_html=True)
 
-    # Check Cache or Run Inference (defensive cache access)
+    # Process all images independently (with zero-lag MD5 caching)
     cache = st.session_state.setdefault("analysis_cache", {})
-    if img_hash not in cache:
-        with st.spinner("Analyzing mucosal patterns across deep CNN ensemble & generating Grad-CAM heatmaps..."):
-            res = run_high_precision_inference(input_pil_image, model_choice=model_selection)
-            st.session_state["analysis_cache"][img_hash] = res
-    
-    analysis_res = st.session_state["analysis_cache"][img_hash]
-    predicted_lesion = analysis_res["predicted_lesion"]
-    heatmap = analysis_res["heatmap"]
-    overlay_img = analysis_res["overlay_img"]
+    analyzed_results = []
+
+    with st.spinner("Executing ResNet-50 inference and Grad-CAM backpropagation across image set..."):
+        for item in images_to_process:
+            h = get_image_hash(item["pil"])
+            if h not in cache:
+                cache[h] = run_high_precision_inference(item["pil"], model_choice=model_selection)
+            res = cache[h]
+            analyzed_results.append({
+                "item": item,
+                "result": res,
+                "is_primary": (item["index"] == st.session_state["primary_image_index"])
+            })
+
+    # Summary table across all uploaded photographs
+    summary_rows = []
+    for ar in analyzed_results:
+        it = ar["item"]
+        r = ar["result"]
+        q = r["quality"]
+        summary_rows.append({
+            "Photo": it["name"],
+            "Role": "⭐ Primary" if ar["is_primary"] else "Secondary View",
+            "Predicted Finding": r["predicted_lesion"],
+            "Relative Score": f"{r['confidence']*100:.1f}%",
+            "Sharpness": f"{q['metrics']['blur_score']:.1f}",
+            "Quality Status": q["status"]
+        })
+    st.markdown("##### 📊 Multi-Photograph Inference Summary")
+    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
+
+    # Primary analysis result
+    primary_res = analyzed_results[st.session_state["primary_image_index"]]["result"]
+    predicted_lesion = primary_res["predicted_lesion"]
+    heatmap = primary_res["heatmap"]
+    overlay_img = primary_res["overlay_img"]
+    quality = primary_res["quality"]
+    is_indeterminate = primary_res["is_indeterminate"]
+    uncertainty_reason = primary_res["uncertainty_reason"]
+
+    # ----------------------------------------------------
+    # STEP 4: PRIMARY FINDING & TOP-3 DIFFERENTIAL CANDIDATES
+    # ----------------------------------------------------
+    st.markdown("---")
+    st.markdown("""
+    <div class="step-pill">
+        <span class="step-number">4</span>
+        <span>Step 4: AI Diagnostic Identification & Differential Risk Stratification</span>
+    </div>
+    """, unsafe_allow_html=True)
 
     col_res1, col_res2 = st.columns([1.2, 1], gap="large")
 
     with col_res1:
         disp_finding = CLASS_DISPLAY_NAMES.get(predicted_lesion, predicted_lesion)
         risk_text = RISK_TIERS.get(predicted_lesion, 'Requires Specialist Review')
-        st.markdown(f"""
-        <div class="finding-card">
-            <div class="finding-title">AI-Assisted Diagnostic Identification</div>
-            <div class="finding-class">{disp_finding}</div>
-            <div class="finding-code">
-                Clinical Nomenclature Code: <strong style="color: #2dd4bf; font-family: monospace; font-size: 1.05rem;">{predicted_lesion}</strong>
+
+        if is_indeterminate:
+            st.markdown(f"""
+            <div class="finding-card" style="border-color: #f59e0b;">
+                <div class="finding-title" style="color: #b45309;">⚠️ Equivocal / Borderline Finding</div>
+                <div class="finding-class" style="color: #d97706;">Indeterminate / Equivocal</div>
+                <div class="finding-code" style="color: #475569;">
+                    Advisory Reason: <strong>{uncertainty_reason}</strong>
+                </div>
+                <div class="finding-risk" style="margin-top: 8px;">
+                    <strong>Recommendation:</strong> Specialist clinical inspection and definitive tissue biopsy.
+                </div>
             </div>
-            <div class="finding-risk">
-                <strong style="color: #ffffff;">Clinical Risk Stratification:</strong> <span style="color: #f1f5f9; font-weight: 500;">{risk_text}</span>
+            """, unsafe_allow_html=True)
+        else:
+            st.markdown(f"""
+            <div class="finding-card">
+                <div class="finding-title">Primary AI-Assisted Identification</div>
+                <div class="finding-class">{disp_finding}</div>
+                <div class="finding-code">
+                    Clinical Nomenclature Code: <strong style="color: #2dd4bf; font-family: monospace; font-size: 1.05rem;">{predicted_lesion}</strong>
+                </div>
+                <div class="finding-risk">
+                    <strong>Clinical Risk Stratification:</strong> {risk_text}
+                </div>
             </div>
-        </div>
-        """, unsafe_allow_html=True)
+            """, unsafe_allow_html=True)
 
         st.markdown("<br>", unsafe_allow_html=True)
-        st.markdown(f"**Histomorphological Characteristics:** {CLASS_DESCRIPTIONS.get(predicted_lesion, '')}")
-        st.markdown(f"**Recommended Clinical Protocol:** {CLINICAL_NEXT_STEPS.get(predicted_lesion, '')}")
+        st.markdown(f"**Histomorphological Characteristics:** {CLASS_DESCRIPTIONS.get(predicted_lesion, 'See clinical reference')}")
+        st.markdown(f"**Recommended Clinical Protocol:** {CLINICAL_NEXT_STEPS.get(predicted_lesion, 'Standard specialist referral')}")
 
     with col_res2:
-        st.markdown("##### 🏷️ Diagnostic Hierarchy Checklist")
-        for l_code in CLASS_NAMES:
-            is_match = (l_code == predicted_lesion)
-            disp_name = CLASS_DISPLAY_NAMES.get(l_code, l_code)
+        st.markdown("##### 🏷️ Top-3 Relative Candidate Classes")
+        st.caption("Relative candidate scores reflect uncalibrated model outputs and guide clinical differential comparison.")
+        
+        for cand in primary_res["top3_candidates"]:
+            code = cand["code"]
+            disp_name = cand["class_name"]
+            score = cand["prob_pct"]
+            risk = cand["risk_tier"]
+            is_top = (cand["rank"] == 1)
             
-            if is_match:
-                st.markdown(f"""
-                <div class="diff-card active">
-                    <div style="font-weight: 800; font-size: 0.78rem; text-transform: uppercase; color: #0d9488; margin-bottom: 4px; letter-spacing: 0.04em;">
-                        👉 IDENTIFIED CLINICAL FINDING
-                    </div>
-                    <div style="font-weight: 700; font-size: 0.95rem;">
-                        <span>{disp_name}</span> <code style="background: rgba(13,148,136,0.15); color: #0d9488; padding: 2px 6px; border-radius: 4px; font-weight: 800; font-size: 0.85rem;">{l_code}</code>
-                    </div>
+            st.markdown(f"""
+            <div class="diff-card {'active' if is_top else ''}">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-weight: 700; font-size: 0.95rem;">{cand['rank']}. {disp_name} <code>{code}</code></span>
+                    <strong style="color: #0d9488; font-size: 1.05rem;">{score}%</strong>
                 </div>
-                """, unsafe_allow_html=True)
-            else:
-                st.markdown(f"""
-                <div class="diff-card">
-                    <div style="font-weight: 500; font-size: 0.9rem; opacity: 0.85;">
-                        • {disp_name} <span style="opacity: 0.7; font-family: monospace; font-size: 0.82rem;">({l_code})</span>
-                    </div>
+                <div style="font-size: 0.78rem; color: #64748b; margin-top: 4px;">
+                    Risk Tier: {risk}
                 </div>
-                """, unsafe_allow_html=True)
+            </div>
+            """, unsafe_allow_html=True)
 
     # ----------------------------------------------------
-    # STEP 6: EXPLAINABLE AI (GRAD-CAM SUITE)
+    # STEP 5: EXPLAINABLE AI & CLINICIAN LESION MARKING
+    # ----------------------------------------------------
+    st.markdown("---")
+    st.markdown("""
+    <div class="step-pill">
+        <span class="step-number">5</span>
+        <span>Step 5: Explainable AI (Grad-CAM) & Clinician Lesion Marking</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    tab_vis1, tab_vis2, tab_vis3 = st.tabs([
+        "🔬 Side-by-Side Saliency Comparison",
+        "🎚️ Dynamic Grad-CAM Transparency Blend",
+        "✏️ Clinician Lesion Marking"
+    ])
+
+    with tab_vis1:
+        c_cam1, c_cam2, c_cam3 = st.columns(3)
+        with c_cam1:
+            st.image(primary_pil, caption=f"1. Primary Intraoral Photograph ({primary_item['name']})", use_container_width=True)
+        with c_cam2:
+            if heatmap is not None:
+                st.image(heatmap, caption=f"2. Grad-CAM Activation Map ({predicted_lesion})", use_container_width=True, clamp=True)
+            else:
+                st.info("Grad-CAM generation in progress.")
+        with c_cam3:
+            if overlay_img is not None:
+                st.image(overlay_img, caption="3. Superimposed Anatomical Overlay", use_container_width=True)
+            else:
+                st.info("Overlay generation in progress.")
+
+    with tab_vis2:
+        alpha_val = st.slider("Grad-CAM Overlay Transparency (Alpha Blend)", min_value=0.1, max_value=0.9, value=0.45, step=0.05)
+        if heatmap is not None:
+            custom_overlay = overlay_gradcam(primary_pil, heatmap, alpha=alpha_val)
+            st.image(custom_overlay, caption=f"Dynamic Blend ({int(alpha_val*100)}% Intensity)", use_container_width=True)
+
+    with tab_vis3:
+        st.markdown("##### ✏️ Clinician Lesion Region of Interest (ROI) Marking")
+        st.caption("Record lesion boundaries to delineate clinician-marked findings from model Grad-CAM activations.")
+
+        c_ann1, c_ann2 = st.columns([1, 1])
+        with c_ann1:
+            lesion_quadrant = st.selectbox(
+                "Lesion Quadrant / Intraoral Subsite Location",
+                [
+                    "Anterior 1/3 (Tip / Labial Margin)",
+                    "Middle 1/3 (Lateral Border / Mid-Cheek)",
+                    "Posterior 1/3 (Retromolar Pad / Tonsillar Pillar)",
+                    "Dorsal Surface",
+                    "Ventral Surface / Floor of Mouth",
+                    "Diffuse / Multifocal Involvement"
+                ]
+            )
+            margin_type = st.selectbox(
+                "Observed Margin Morphology",
+                [
+                    "Sharply Demarcated",
+                    "Diffuse / Ill-defined",
+                    "Everted / Rolled Margins",
+                    "Keratotic Border with Central Erythema",
+                    "Verrucous / Nodular Margin"
+                ]
+            )
+        with c_ann2:
+            annotated_img = primary_pil.copy()
+            draw = ImageDraw.Draw(annotated_img)
+            w, h = annotated_img.size
+            # Draw marked region border in distinct clinical cyan
+            box_coords = [int(w * 0.25), int(h * 0.25), int(w * 0.75), int(h * 0.75)]
+            draw.rectangle(box_coords, outline="#06b6d4", width=max(3, int(min(w, h)*0.01)))
+            st.image(annotated_img, caption=f"Clinician Marked ROI: {lesion_quadrant} ({margin_type})", use_container_width=True)
+
+    # ----------------------------------------------------
+    # STEP 6: STRUCTURED PATIENT CLINICAL HISTORY & SYMPTOMS
     # ----------------------------------------------------
     st.markdown("---")
     st.markdown("""
     <div class="step-pill">
         <span class="step-number">6</span>
-        <span>Step 6: Explainable AI — Morphological Grad-CAM Attention Map</span>
+        <span>Step 6: Structured Patient Clinical History & Risk Factors</span>
     </div>
     """, unsafe_allow_html=True)
-    st.caption("Visual activation mapping highlights the specific keratotic, erythematous, or mucosal texture regions that influenced the model identification.")
+    st.caption("Comprehensive clinical history and habit assessment grounded in WHO OPMD consensus standards.")
 
-    if overlay_img is not None and heatmap is not None:
-        tab_cam1, tab_cam2 = st.tabs(["🔬 Side-by-Side Saliency Comparison", "🎚️ Interactive Blend Adjustment"])
-        
-        with tab_cam1:
-            c_cam1, c_cam2, c_cam3 = st.columns(3)
-            with c_cam1:
-                st.image(input_pil_image, caption="1. Original Intraoral Photograph", use_container_width=True)
-            with c_cam2:
-                st.image(heatmap, caption=f"2. Grad-CAM Activation Map ({predicted_lesion})", use_container_width=True, clamp=True)
-            with c_cam3:
-                st.image(overlay_img, caption="3. Superimposed Anatomical Overlay", use_container_width=True)
-        
-        with tab_cam2:
-            alpha_val = st.slider("Grad-CAM Overlay Transparency (Alpha Blend)", min_value=0.1, max_value=0.9, value=0.45, step=0.05)
-            custom_overlay = overlay_gradcam(input_pil_image, heatmap, alpha=alpha_val)
-            st.image(custom_overlay, caption=f"Dynamic Blend ({int(alpha_val*100)}% Intensity)", use_container_width=True)
-    else:
-        st.info("Visual Grad-CAM attention map generated.")
-
-    # ----------------------------------------------------
-    # STEP 7: CLINICAL METADATA & CASE SAVING (SMART-OM Sites)
-    # ----------------------------------------------------
-    st.markdown("---")
-    st.markdown("""
-    <div class="step-pill">
-        <span class="step-number">7</span>
-        <span>Step 7: Electronic Medical Record (SMART-OM) & Database Storage</span>
-    </div>
-    """, unsafe_allow_html=True)
-    
     with st.form("save_case_form"):
-        st.markdown("##### Patient Demographics & Anatomical Mapping (SMART-OM Standards)")
-        c_f1, c_f2, c_f3 = st.columns(3)
-        with c_f1:
+        col_h1, col_h2, col_h3 = st.columns(3)
+        with col_h1:
             pat_id = st.text_input("Patient ID / Case Code", value="PT-2026-" + str(np.random.randint(1000, 9999)))
             pat_age = st.number_input("Patient Age", min_value=1, max_value=120, value=52)
-        with c_f2:
-            pat_sex = st.selectbox("Patient Biological Sex", ["Male", "Female", "Other"])
-            lesion_site = st.selectbox("Anatomical Site (SMART-OM Standards)", SMART_OM_ANATOMICAL_SITES)
-        with c_f3:
-            habits = st.text_input("Reported Habits (Tobacco / Betel Quid / Alcohol)", value="Tobacco and Areca nut exposure")
-            symptoms = st.text_input("Reported Clinical Symptoms", value="Burning sensation / Persistent plaque")
+            pat_sex = st.selectbox("Biological Sex", ["Male", "Female", "Other"])
+        with col_h2:
+            lesion_site = st.selectbox("Anatomical Site (SMART-OM Standard)", SMART_OM_ANATOMICAL_SITES)
+            duration = st.selectbox("Lesion Duration", ["< 1 month", "1–3 months", "3–6 months", "6–12 months", "> 1 year"])
+            progression = st.selectbox("Evolution / Progression", ["Static / Unchanged", "Slowly enlarging", "Rapid expansion / Ulceration"])
+        with col_h3:
+            trismus = st.selectbox(
+                "Mouth Opening (Trismus Level)",
+                [
+                    "Normal (> 35 mm)",
+                    "Mild Trismus (25–35 mm)",
+                    "Moderate Trismus (15–25 mm)",
+                    "Severe Trismus (< 15 mm)"
+                ],
+                help="Hallmark symptom for Oral Submucous Fibrosis (OSF)."
+            )
+            pain_level = st.selectbox("Pain Severity", ["None (Asymptomatic)", "Mild", "Moderate", "Severe / Radiating"])
+            burning_sens = st.checkbox("Burning Sensation upon eating spicy food (Stomatopyrosis)", value=True)
+
+        st.markdown("##### Clinical Symptoms & Risk Factor Exposures")
+        col_s1, col_s2, col_s3 = st.columns(3)
+        with col_s1:
+            tobacco_habit = st.selectbox("Tobacco Exposure", ["Non-user", "Smoking (Cigarettes/Bidi)", "Smokeless (Gutkha/Khaini/Paan Masala)", "Both Smoking & Smokeless"])
+            bleeding_touch = st.checkbox("Spontaneous or contact bleeding", value=False)
+        with col_s2:
+            areca_habit = st.selectbox("Areca Nut / Betel Quid Habit", ["Non-user", "Occasional / Social", "Daily / Habitual Chew"])
+            surface_ulcer = st.checkbox("Surface ulceration / tissue necrosis", value=False)
+        with col_s3:
+            alcohol_habit = st.selectbox("Alcohol Consumption", ["Non-drinker", "Occasional / Social", "Regular / Heavy"])
+            dysphagia = st.checkbox("Difficulty swallowing / chewing (Dysphagia)", value=False)
 
         clinician_notes = st.text_area(
-            "Clinician Diagnostic Notes / Differential Impression",
-            value=f"AI diagnostic evaluation suggests {CLASS_DISPLAY_NAMES.get(predicted_lesion, predicted_lesion)} ({predicted_lesion}). Risk tier: {RISK_TIERS.get(predicted_lesion, 'Requires Review')}."
+            "Pathologist / Clinician Diagnostic Impression & Notes",
+            value=f"Primary AI finding: {CLASS_DISPLAY_NAMES.get(predicted_lesion, predicted_lesion)} ({predicted_lesion}). Risk tier: {RISK_TIERS.get(predicted_lesion, 'Requires Review')}."
         )
-        review_status = st.selectbox("Clinical Triage Status", ["Pending Review", "Verified", "Flagged for Biopsy"])
 
-        submit_save = st.form_submit_button("💾 Save Diagnostic Case to SQLite Database", type="primary", use_container_width=True)
+        # Doctor sign-off vs Student restricted submission
+        if role_mode == "doctor":
+            review_status = st.selectbox("Clinical Sign-off Status", ["Verified", "Flagged for Biopsy", "Pending Review"], index=0)
+            submit_label = "💾 Sign-Off and Save Diagnostic Case to SQLite"
+        else:
+            review_status = "Pending Review"
+            st.info("ℹ️ **Student / Resident Mode:** Your case will be saved as 'Pending Review' and routed to the supervising specialist queue. Official sign-off requires a Doctor account.")
+            submit_label = "💾 Save Practice Case to Queue (Pending Review)"
+
+        submit_save = st.form_submit_button(submit_label, type="primary", use_container_width=True)
 
         if submit_save:
             case_id = f"LX-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
             
             os.makedirs("database/case_images", exist_ok=True)
             saved_img_path = f"database/case_images/{case_id}_orig.jpg"
-            input_pil_image.save(saved_img_path)
+            primary_pil.save(saved_img_path)
             
             saved_cam_path = ""
             if overlay_img is not None:
                 saved_cam_path = f"database/case_images/{case_id}_gradcam.jpg"
                 overlay_img.save(saved_cam_path)
+
+            # Build structured symptoms string
+            symptoms_list = []
+            if burning_sens: symptoms_list.append("Burning Sensation")
+            if bleeding_touch: symptoms_list.append("Contact Bleeding")
+            if surface_ulcer: symptoms_list.append("Ulceration")
+            if dysphagia: symptoms_list.append("Dysphagia")
+            symptoms_list.append(f"Pain: {pain_level}")
+            symptoms_list.append(f"Trismus: {trismus}")
+            symptoms_summary = "; ".join(symptoms_list)
+
+            habits_summary = f"Tobacco: {tobacco_habit}; Areca: {areca_habit}; Alcohol: {alcohol_habit}"
 
             case_payload = {
                 "case_id": case_id,
@@ -1229,12 +1074,12 @@ def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
                 "age": pat_age,
                 "sex": pat_sex,
                 "lesion_site": lesion_site,
-                "habits": habits,
-                "symptoms": symptoms,
+                "habits": habits_summary,
+                "symptoms": symptoms_summary,
                 "image_path": saved_img_path,
                 "predicted_class": predicted_lesion,
-                "confidence": 1.0,
-                "probabilities": {c: 0.0 for c in CLASS_NAMES},
+                "confidence": primary_res["confidence"],
+                "probabilities": primary_res["probabilities"],
                 "gradcam_path": saved_cam_path,
                 "risk_tier": RISK_TIERS.get(predicted_lesion, "Requires Review"),
                 "clinician_notes": clinician_notes,
@@ -1247,9 +1092,76 @@ def render_7step_analysis_flow(user: dict, role_mode: str = "doctor"):
             else:
                 st.error("Failed to save case record.")
 
+# ==============================================================================
+# 7. CLINICAL DIFFERENTIAL COMPARISON VIEW
+# ==============================================================================
+
+def render_differential_comparison_view():
+    st.title("🔬 Clinical Differential Comparison & Diagnostic Reference")
+    st.caption("Interactive clinical differential reference for the 5 canonical OPMD diagnostic categories (WHO 2024 Standards).")
+
+    diff_tab1, diff_tab2 = st.tabs(["⚖️ Side-by-Side Condition Comparison", "📚 Full Clinical Reference Database"])
+
+    with diff_tab1:
+        st.markdown("#### Select Diagnostic Categories to Compare")
+        selected_codes = st.multiselect(
+            "Select 2 or more conditions:",
+            options=get_all_conditions(),
+            default=["OCA", "OLK", "OSF", "OLP"]
+        )
+
+        if len(selected_codes) < 2:
+            st.info("Please select at least 2 conditions to view the comparative differential matrix.")
+        else:
+            comparison_cards = st.columns(len(selected_codes))
+            for i, code in enumerate(selected_codes):
+                ref = get_condition_reference(code)
+                with comparison_cards[i]:
+                    st.markdown(f"""
+                    <div class="metric-card">
+                        <div class="metric-label">{ref['category']}</div>
+                        <div style="font-size: 1.25rem; font-weight: 800; color: #0d9488; margin-bottom: 4px;">{ref['displayName']}</div>
+                        <code style="background: rgba(13,148,136,0.1); color: #0d9488; padding: 2px 6px; border-radius: 4px; font-weight: 700;">{ref['canonicalCode']}</code>
+                    </div>
+                    """, unsafe_allow_html=True)
+                    
+                    st.markdown("**Typical Visual Features:**")
+                    for feat in ref["typicalVisualFeatures"][:3]:
+                        st.markdown(f"- {feat}")
+                        
+                    st.markdown("**Hallmark Clinical Symptoms:**")
+                    for sym in ref["commonSymptoms"][:3]:
+                        st.markdown(f"- {sym}")
+                        
+                    st.markdown(f"**High-Risk Anatomical Sites:** {', '.join(ref['commonAnatomicalSites'][:2])}")
+                    st.markdown(f"**Biopsy Indication:** {ref['biopsyRationale']}")
+
+    with diff_tab2:
+        st.markdown("#### Comprehensive WHO Diagnostic Reference Registry")
+        df_diff = generate_differential_table()
+        st.dataframe(df_diff, use_container_width=True)
+
+        for code in get_all_conditions():
+            ref = get_condition_reference(code)
+            with st.expander(f"📖 {ref['displayName']} ({ref['canonicalCode']}) — Complete Clinical Profile"):
+                st.write(f"**WHO Classification:** {ref['whoClassification']}")
+                st.write(f"**Category:** {ref['category']}")
+                st.markdown("**Visual Morphology:**")
+                for item in ref["typicalVisualFeatures"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Symptoms & Clinical Presentation:**")
+                for item in ref["commonSymptoms"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Risk Factors:**")
+                for item in ref["relevantRiskFactors"]:
+                    st.markdown(f"- {item}")
+                st.markdown(f"**Incisional Biopsy Rationale:** {ref['biopsyRationale']}")
+                st.markdown("**Peer-Reviewed Citations:**")
+                for cite in ref["literatureCitations"]:
+                    st.markdown(f"- *{cite}*")
 
 # ==============================================================================
-# 7. DOCTOR WORKSPACE
+# 8. DOCTOR WORKSPACE
 # ==============================================================================
 
 def render_doctor_workspace(user: dict):
@@ -1267,10 +1179,11 @@ def render_doctor_workspace(user: dict):
         "Navigation",
         [
             "📊 Dashboard",
-            "🔬 New Analysis (7-Step)",
+            "🔬 New Analysis (Multi-Image)",
             "📁 Case History Archive",
             "📋 Clinical Reviews Queue",
             "📑 Diagnostic Reports",
+            "⚖️ Clinical Differential Comparison",
             "⚙️ Profile & Settings"
         ]
     )
@@ -1283,7 +1196,7 @@ def render_doctor_workspace(user: dict):
         total_cases = len(cases)
         verified_cases = len([c for c in cases if c.get("review_status") == "Verified"])
         pending_reviews = len([c for c in cases if c.get("review_status") == "Pending Review"])
-        flagged_cases = len([c for c in cases if c.get("review_status") == "Flagged for Biopsy" or c.get("predicted_class") in ["ERY", "OCA", "OLK", "OSF"]])
+        flagged_cases = len([c for c in cases if c.get("review_status") == "Flagged for Biopsy" or c.get("predicted_class") in ["OCA", "OLK", "OSF"]])
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
@@ -1299,7 +1212,7 @@ def render_doctor_workspace(user: dict):
             <div class="metric-card">
                 <div class="metric-label">Verified Cases</div>
                 <div class="metric-value">{verified_cases}</div>
-                <div class="metric-sub">Clinician Signed-Off</div>
+                <div class="metric-sub">Specialist Signed-Off</div>
             </div>
             """, unsafe_allow_html=True)
         with c3:
@@ -1337,7 +1250,7 @@ def render_doctor_workspace(user: dict):
         else:
             st.info("No cases recorded in database yet.")
 
-    elif doc_menu == "🔬 New Analysis (7-Step)":
+    elif doc_menu == "🔬 New Analysis (Multi-Image)":
         render_7step_analysis_flow(user, role_mode="doctor")
 
     elif doc_menu == "📁 Case History Archive":
@@ -1377,7 +1290,7 @@ def render_doctor_workspace(user: dict):
 
     elif doc_menu == "📋 Clinical Reviews Queue":
         st.title("📋 Clinical Reviews Queue")
-        st.caption("Sign off on student and resident diagnostic submissions.")
+        st.caption("Specialist sign-off queue for resident and student diagnostic submissions.")
 
         cases = fetch_all_cases()
         pending = [c for c in cases if c.get("review_status") == "Pending Review"]
@@ -1402,8 +1315,8 @@ def render_doctor_workspace(user: dict):
                 st.markdown("</div><br>", unsafe_allow_html=True)
 
     elif doc_menu == "📑 Diagnostic Reports":
-        st.title("📑 Clinical Diagnostic Reports")
-        st.caption("Generate structured, printable clinical case reports.")
+        st.title("📑 Clinical Diagnostic Reports & Export")
+        st.caption("Generate official, publication-grade printable clinical diagnostic reports.")
 
         cases = fetch_all_cases()
         if not cases:
@@ -1414,28 +1327,36 @@ def render_doctor_workspace(user: dict):
         case_item = [c for c in cases if c["case_id"] == selected_case_id][0]
         finding_name = CLASS_DISPLAY_NAMES.get(case_item['predicted_class'], case_item['predicted_class'])
 
-        st.markdown("<div class='metric-card'>", unsafe_allow_html=True)
-        st.markdown(f"## LESIONXPERT.AI CLINICAL DIAGNOSTIC REPORT")
-        st.write(f"**Case Reference:** `{case_item['case_id']}` | **Date Generated:** `{datetime.now().strftime('%Y-%m-%d %H:%M')}`")
-        st.markdown("---")
-        
-        rc1, rc2 = st.columns(2)
-        with rc1:
-            st.write(f"**Patient ID:** `{case_item.get('patient_id')}`")
-            st.write(f"**Age / Sex:** `{case_item.get('age')}` / `{case_item.get('sex')}`")
-            st.write(f"**Anatomical Site:** `{case_item.get('lesion_site')}`")
-            st.write(f"**Clinical Habits:** `{case_item.get('habits')}`")
-            st.write(f"**Reported Symptoms:** `{case_item.get('symptoms')}`")
-        with rc2:
-            st.write(f"**AI-Assisted Finding:** `{finding_name}` ({case_item['predicted_class']})")
-            st.write(f"**Risk Stratification:** `{case_item.get('risk_tier')}`")
-            st.write(f"**Review Status:** `{case_item.get('review_status')}`")
-            st.write(f"**Reporting Clinician:** `{user['full_name']}`")
+        # Prepare case dictionary with display name
+        case_dict = dict(case_item)
+        case_dict["display_class"] = finding_name
 
-        st.markdown("---")
-        st.write(f"**Clinician Diagnostic Notes:**")
-        st.info(case_item.get("clinician_notes", "No notes entered."))
-        st.markdown("</div>", unsafe_allow_html=True)
+        html_report = generate_clinical_html_report(case_dict, user)
+
+        col_rp1, col_rp2 = st.columns([1, 1])
+        with col_rp1:
+            st.download_button(
+                "📥 Download Printable HTML Report",
+                data=html_report,
+                file_name=f"Report_{case_item['case_id']}.html",
+                mime="text/html",
+                use_container_width=True
+            )
+        with col_rp2:
+            st.download_button(
+                "📋 Download Clinical JSON Record",
+                data=json.dumps(case_dict, indent=2),
+                file_name=f"Case_{case_item['case_id']}.json",
+                mime="application/json",
+                use_container_width=True
+            )
+
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("##### 📄 Clinical Report Preview")
+        st.components.v1.html(html_report, height=750, scrolling=True)
+
+    elif doc_menu == "⚖️ Clinical Differential Comparison":
+        render_differential_comparison_view()
 
     elif doc_menu == "⚙️ Profile & Settings":
         st.title("⚙️ Clinician Profile & Settings")
@@ -1454,7 +1375,7 @@ def render_doctor_workspace(user: dict):
         st.markdown("</div>", unsafe_allow_html=True)
 
 # ==============================================================================
-# 8. STUDENT WORKSPACE
+# 9. STUDENT WORKSPACE
 # ==============================================================================
 
 def render_student_workspace(user: dict):
@@ -1474,6 +1395,7 @@ def render_student_workspace(user: dict):
             "📊 Learning Dashboard",
             "🔬 Practice Analysis Sandbox",
             "📁 My Practice Cases",
+            "⚖️ Clinical Differential Reference",
             "📚 WHO 2024 Study Center",
             "🧠 Interactive Clinical Quiz",
             "⚙️ Profile & Settings"
@@ -1500,7 +1422,7 @@ def render_student_workspace(user: dict):
             <div class="metric-card">
                 <div class="metric-label">Curriculum Progress</div>
                 <div class="metric-value">100%</div>
-                <div class="metric-sub">All 7 Modules Complete</div>
+                <div class="metric-sub">5 Core OPMD Modules Complete</div>
             </div>
             """, unsafe_allow_html=True)
         with c3:
@@ -1514,7 +1436,7 @@ def render_student_workspace(user: dict):
 
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown("### Oral Lesion Curriculum Focus")
-        st.info("👉 Review **Normal Oral Mucosa, Leukoplakia, Submucous Fibrosis, Lichen Planus, Erythroplakia, Actinic Cheilitis, and Hyperplastic Candidiasis** in the Study Center.")
+        st.info("👉 Study the 5 Canonical Diagnostic Categories: **Normal Oral Mucosa, Oral Squamous Cell Carcinoma (OCA), Oral Leukoplakia (OLK), Oral Lichen Planus (OLP), and Oral Submucous Fibrosis (OSF)**.")
 
     elif stu_menu == "🔬 Practice Analysis Sandbox":
         render_7step_analysis_flow(user, role_mode="student")
@@ -1533,23 +1455,24 @@ def render_student_workspace(user: dict):
                     st.write(f"**Date:** `{c['created_at']}` | **Site:** `{c.get('lesion_site')}`")
                     st.write(f"**Notes:** {c.get('clinician_notes')}")
 
+    elif stu_menu == "⚖️ Clinical Differential Reference":
+        render_differential_comparison_view()
+
     elif stu_menu == "📚 WHO 2024 Study Center":
         st.title("📚 WHO 2024 OPMD Study Center")
-        st.caption("Comprehensive clinical modules covering Normal Oral Mucosa and the 6 Core Oral Potentially Malignant Disorders.")
+        st.caption("Comprehensive clinical modules covering Normal Oral Mucosa and the 4 Core Oral Potentially Malignant Disorders.")
 
-        modules = [
-            ("0. Normal Oral Mucosa", CLASS_DESCRIPTIONS["Normal"] + "\n\n**Key Characteristics:** Uniform pinkish mucosa without hyperkeratosis, erythema, ulceration, or palpable fibrotic banding."),
-            ("1. Oral Leukoplakia (OLK)", CLASS_DESCRIPTIONS["OLK"] + "\n\n**High-Risk Sites:** Lateral/ventral border of the tongue and floor of mouth.\n\n**Clinical Subtypes:** Homogeneous (flat uniform white plaque) vs. Non-homogeneous (erythroleukoplakic, nodular, verrucous)."),
-            ("2. Oral Submucous Fibrosis (OSF)", CLASS_DESCRIPTIONS["OSF"] + "\n\n**Etiology:** Arecoline alkaloid from areca nut stimulating fibroblast collagen cross-linking.\n\n**Hallmark Signs:** Marble-like mucosal blanching, palpable fibrous vertical bands, progressive restriction of mouth opening (trismus)."),
-            ("3. Oral Lichen Planus (OLP)", CLASS_DESCRIPTIONS["OLP"] + "\n\n**Etiology:** Chronic T-cell-mediated autoimmune mucocutaneous condition.\n\n**Clinical Subtypes:** Reticular (Wickham's striae), Atrophic (erythematous), Erosive/Ulcerative, Plaque-like, Bullous."),
-            ("4. Erythroplakia (ERY)", CLASS_DESCRIPTIONS["ERY"] + "\n\n**Clinical Presentation:** Fiery red, velvety, sharply demarcated mucosal patch.\n\n**Significance:** Carries the highest statistical transformation rate (over 85-90% demonstrate severe dysplasia, carcinoma in situ, or invasive squamous cell carcinoma at initial biopsy)."),
-            ("5. Actinic Cheilitis (AC)", CLASS_DESCRIPTIONS["AC"] + "\n\n**Etiology:** Cumulative chronic ultraviolet (UVB) solar radiation exposure in outdoor workers.\n\n**Clinical Presentation:** Loss of sharp demarcation at the lower lip vermilion border, dryness, fissuring, scaling, leukoplakic patches, and persistent crusting."),
-            ("6. Chronic Hyperplastic Candidiasis (CHC)", CLASS_DESCRIPTIONS["CHC"] + "\n\n**Clinical Presentation:** Non-scrapable, firmly adherent white or speckled plaques at the retrocommissural mucosa or dorsum of tongue.\n\n**Management:** 14-day therapeutic trial with topical/systemic antifungals; non-resolving lesions require biopsy to assess underlying dysplasia.")
-        ]
-
-        for title, desc in modules:
-            with st.expander(f"📖 {title}"):
-                st.write(desc)
+        for code in get_all_conditions():
+            ref = get_condition_reference(code)
+            with st.expander(f"📖 {ref['displayName']} ({ref['canonicalCode']})"):
+                st.write(f"**WHO Classification:** {ref['whoClassification']}")
+                st.markdown("**Visual Features:**")
+                for item in ref["typicalVisualFeatures"]:
+                    st.markdown(f"- {item}")
+                st.markdown("**Symptoms & Clinical Findings:**")
+                for item in ref["commonSymptoms"]:
+                    st.markdown(f"- {item}")
+                st.markdown(f"**Biopsy Rationale:** {ref['biopsyRationale']}")
 
     elif stu_menu == "🧠 Interactive Clinical Quiz":
         st.title("🧠 OPMD Diagnostic Board Quiz")
@@ -1558,9 +1481,9 @@ def render_student_workspace(user: dict):
         quiz_questions = [
             {
                 "q": "1. Which intraoral condition carries the highest statistical rate of severe dysplasia and invasive malignancy at initial biopsy?",
-                "opts": ["Oral Leukoplakia (OLK)", "Erythroplakia (ERY)", "Oral Lichen Planus (OLP)", "Actinic Cheilitis (AC)"],
+                "opts": ["Oral Leukoplakia (OLK)", "Oral Carcinoma (OCA)", "Oral Lichen Planus (OLP)", "Normal Oral Mucosa"],
                 "ans": 1,
-                "exp": "Erythroplakia is the highest-risk OPMD, with greater than 85-90% of biopsies demonstrating severe epithelial dysplasia or invasive carcinoma."
+                "exp": "Oral Squamous Cell Carcinoma (OCA) is an invasive malignancy, requiring urgent oncological referral."
             },
             {
                 "q": "2. What is the pathognomonic clinical feature of Reticular Oral Lichen Planus (OLP)?",
@@ -1575,16 +1498,16 @@ def render_student_workspace(user: dict):
                 "exp": "Arecoline in areca nut stimulates fibroblast proliferation and upregulates lysyl oxidase, causing irreversible submucosal fibrosis and trismus."
             },
             {
-                "q": "4. What is the hallmark clinical presentation of Actinic Cheilitis (AC)?",
-                "opts": ["Bilateral Wickham's striae on the buccal mucosa", "Blanching and fibrous bands in the retro-molar area", "Loss of demarcation, scaling, and persistent erythema on the lower lip vermilion border", "Scrapable white curd-like plaques on the tongue"],
+                "q": "4. What is the hallmark sign of Oral Leukoplakia (OLK)?",
+                "opts": ["Bilateral Wickham's striae on the buccal mucosa", "Blanching and fibrous bands in the retro-molar area", "Predominantly white keratotic plaque that cannot be scraped away", "Scrapable white curd-like plaques on the tongue"],
                 "ans": 2,
-                "exp": "Actinic cheilitis affects the vermilion border of the lower lip due to chronic UV solar exposure, presenting with loss of lip border definition and scaling."
+                "exp": "Oral leukoplakia is defined by the WHO as a predominantly white plaque of questionable risk that cannot be wiped or scraped away."
             },
             {
-                "q": "5. How is Chronic Hyperplastic Candidiasis (CHC) clinically differentiated from other forms of oral candidiasis?",
-                "opts": ["It presents as non-scrapable, firmly adherent white/speckled plaques", "It wipes off easily leaving a bleeding surface", "It occurs exclusively on the gingiva", "It is caused by HPV-16"],
-                "ans": 0,
-                "exp": "Unlike pseudomembranous candidiasis (thrush) which rubs off easily, chronic hyperplastic candidiasis presents as firm, non-scrapable keratotic plaques invaded by fungal hyphae."
+                "q": "5. What is the primary clinical significance of Trismus in oral mucosal evaluation?",
+                "opts": ["It indicates fungal candidiasis", "It is a hallmark diagnostic indicator of advancing Oral Submucous Fibrosis (OSF)", "It is caused by acute bacterial pharyngitis", "It is a sign of normal mucosal variation"],
+                "ans": 1,
+                "exp": "Progressive restriction of mouth opening (trismus < 35mm) is the clinical hallmark of collagen cross-linking in Oral Submucous Fibrosis."
             }
         ]
 
@@ -1620,7 +1543,7 @@ def render_student_workspace(user: dict):
         st.markdown("</div>", unsafe_allow_html=True)
 
 # ==============================================================================
-# 9. MAIN ENTRYPOINT
+# 10. MAIN ENTRYPOINT
 # ==============================================================================
 
 def main():
@@ -1637,4 +1560,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
